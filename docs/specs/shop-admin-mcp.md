@@ -20,9 +20,9 @@ A small, public Laravel repository with an MCP server built on `laravel/mcp`, ex
 - Seeders with fake data: about 50 customers, 80 products (about 15% without images), 300 orders spread over the last 90 days and all statuses.
 - MCP server `ShopServer` with three tools:
   1. `count-orders-by-status`: count per status, plus total. Optional `date_from` / `date_to`.
-  2. `list-orders`: returns `number`, `status`, `created_at`, `total`, `currency` per order. Filters: `status` (one or more), `date_from`, `date_to`, `limit` (default 20, max 100). Sort: newest first.
+  2. `list-orders`: returns `number`, `status`, `created_at`, `total_cents`, `currency` per order. Filters: `status` (one or more), `date_from`, `date_to`, `limit` (default 20, max 100). Sort: newest first.
   3. `list-products-without-images`: SKU and name of products that have no image. Optional `limit` (default 20, max 100), `active_only` (default true).
-- Both list tools report the total match count: "Showing 20 of 134".
+- Both list tools report the total match count: `total_matching` in structured content and "Showing 20 of 134" in the text.
 - One prompt `daily-shop-report` that tells the client to use all three tools and write a short summary.
 - Two transports: local stdio (for Claude Desktop) and HTTP with a bearer token (for Claude Code and MCP Inspector).
 - Pest tests for every tool, GitHub Actions CI.
@@ -64,10 +64,11 @@ Setup (all clients): `composer install`, `cp .env.example .env`, `php artisan ke
 - **Read-only.** No tool writes to the database. All tools carry `#[IsReadOnly]` (`Laravel\Mcp\Server\Tools\Annotations\IsReadOnly`).
 - **No customer data.** No tool response (text, structured content or MCP App data) contains customer name, email, phone or address. Queries select only the needed columns; `Customer` is never eager-loaded into tool output.
 - **Statuses** (enum `OrderStatus`): `pending`, `paid`, `processing`, `shipped`, `delivered`, `cancelled`, `refunded`. **Assumption:** this list is enough for the demo.
-- **Money:** `orders.total` is an unsigned integer in minor units (cents), `orders.currency` is an ISO 4217 code. No floats anywhere. **Assumption:** the response gives `total` as the integer in minor units plus `currency`; the text table also shows it formatted, e.g. `1250.00 EUR`. **Assumption:** seeders use only currencies with 2 minor digits (EUR, USD).
+- **Money:** `orders.total` is an unsigned integer in minor units (cents), `orders.currency` is an ISO 4217 code. No floats anywhere. The response gives the amount as `total_cents` (integer in minor units, named so a client does not read cents as whole units) plus `currency`; the database column stays `orders.total`. The text table shows it formatted, e.g. `1250.00 EUR`. **Assumption:** seeders use only currencies with 2 minor digits (EUR, USD).
 - **Order number:** unique human-readable string, e.g. `ORD-000123`.
-- **Totals:** each list response includes the count of all rows that match the filters (before `limit`), shown as "Showing {returned} of {total}".
+- **Totals:** each list response includes the count of all rows that match the filters (before `limit`) as `total_matching`, shown in the text as "Showing {returned} of {total_matching}".
 - **Validation:** unknown status, `limit` outside 1–100, wrong date format (not `Y-m-d`) or `date_from` after `date_to` return a validation error with a clear message, never an exception or a 500.
+  - **Dates (all tools, one shared implementation).** If `date_from` has a wrong format, only its format error is returned; the "date_to must be the same day as date_from or later" check runs only when `date_from` is a valid date.
   - **`null` and blank strings = missing parameter (all tools).** An optional parameter sent as `null`, `""` or a whitespace-only string behaves exactly as if it were left out (no filter, or its default). Clients such as MCP Inspector send `""` for a cleared form field. Any other value in a wrong format is a validation error.
   - **The schema does not declare these values.** The server accepts them, but the input schema stays simple: optional parameters with their own type only (e.g. `"type": "string"` for a date), no `"null"` in the type, and descriptions say "Omit for …" without mentioning `null` or empty strings.
 - **Empty result:** return a clear text such as "No orders found for status=paid, 2026-12-01..2026-12-07", not an empty array.
@@ -86,7 +87,7 @@ Based on the idea and the `laravel/mcp` docs and source (checked 2026-12-16): th
   - `Mcp::web('/mcp/shop', ShopServer::class)->middleware('auth:sanctum')`.
 - **Tools** in `app/Mcp/Tools/`: `CountOrdersByStatusTool`, `ListOrdersTool`, `ListProductsWithoutImagesTool`. Each defines `schema(JsonSchema $schema)` and validates in `handle(Request $request)` with `$request->validate([...])`.
 - **Prompt:** `app/Mcp/Prompts/DailyShopReportPrompt.php`.
-- **Queries** in small classes (`app/Queries/`) that return `{items, total}`; tools stay thin. `ListOrdersQuery` selects only `number, status, created_at, total, currency`.
+- **Queries** in small classes (`app/Queries/`) that return `{items, total}`; tools stay thin. `ListOrdersQuery` selects only `number, status, created_at, total, currency`; `ListOrdersTool` returns the `total` column as `total_cents`. Date filter validation lives in one trait, `app/Mcp/Tools/Concerns/ValidatesDateRange.php`, used by every tool with dates.
 - **Data:** `orders(id, number unique, customer_id, status, total unsigned int, currency char(3), created_at, updated_at)`. Indexes: `orders(status, created_at)`, `product_images(product_id)`. Enum `app/Enums/OrderStatus.php` used in migration, factory, validation and schema.
 - **Seeders vs tests:** `DatabaseSeeder` uses a fixed seed (`fake()->seed(42)`) for the demo only. Tests never use the seeder (except the seeder's own test): each test builds its own data with factories and freezes time with `$this->travelTo('2026-06-15 12:00:00')`.
 - **README numbers:** only numbers that do not depend on the current date: total orders, products, products without images, counts by status across all time. No "last 7 days" figures.
@@ -104,10 +105,10 @@ Based on the idea and the `laravel/mcp` docs and source (checked 2026-12-16): th
 2. `count-orders-by-status` returns all 7 statuses; the sum of counts equals the number of orders created in the test.
 3. With time frozen, `count-orders-by-status` with `date_from`/`date_to` counts only orders created in that range (inclusive).
 4. `list-orders` with `status=["paid","processing"]` returns only orders with those statuses, newest first.
-5. Each `list-orders` row has exactly the fields `number`, `status`, `created_at`, `total`, `currency`; `total` is an integer in minor units equal to the stored value.
+5. Each `list-orders` row has exactly the fields `number`, `status`, `created_at`, `total_cents`, `currency`; `total_cents` is an integer in minor units equal to the stored `orders.total`.
 6. `list-orders` returns 20 rows by default and never more than `limit`.
-7. `list-orders` and `list-products-without-images` include "Showing {returned} of {total}"; with 25 matching orders and `limit=10`, the response says "Showing 10 of 25".
-8. `list-orders` with `limit=101`, `status=["unknown"]`, `date_from="16-12-2026"` or `date_from` after `date_to` returns a validation error message, not an exception.
+7. `list-orders` and `list-products-without-images` include `total_matching` in structured content and "Showing {returned} of {total_matching}" in the text; with 25 matching orders and `limit=10`, the response says "Showing 10 of 25" and `total_matching` is 25.
+8. `list-orders` with `limit=101`, `status=["unknown"]`, `date_from="16-12-2026"` or `date_from` after `date_to` returns a validation error message, not an exception. A wrongly formatted `date_from` gives only the format error, not the date order error (both date tools).
 9. `list-orders` with filters that match nothing returns a "No orders found" text that names the filters.
 10. `list-products-without-images` returns only products with no images; a product that gets one image disappears from the result.
 11. No tool response contains customer data: a test creates customers with known name, email, phone and address, calls every tool (and the prompt), and none of these values appear in any response.

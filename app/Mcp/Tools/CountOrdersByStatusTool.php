@@ -22,6 +22,12 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[IsReadOnly]
 class CountOrdersByStatusTool extends Tool
 {
+    /**
+     * Optional Y-m-d date. Blank values are turned into null before validation (treatBlankAsMissing).
+     * "bail" stops at the first failed rule, so the client gets one message, not several.
+     */
+    private const DATE_RULES = ['bail', 'nullable', 'string', 'date_format:Y-m-d'];
+
     public function __construct(private readonly CountOrdersByStatusQuery $query)
     {
         //
@@ -29,10 +35,12 @@ class CountOrdersByStatusTool extends Tool
 
     public function handle(Request $request): ResponseFactory
     {
+        $this->treatBlankAsMissing($request, ['date_from', 'date_to']);
+
         $validated = $request->validate([
-            'date_from' => $this->dateRules($request, 'date_from'),
+            'date_from' => self::DATE_RULES,
             // after_or_equal only when date_from is given: without it Laravel would parse "date_from" as a literal date.
-            'date_to' => [...$this->dateRules($request, 'date_to'), Rule::when(filled($request->get('date_from')), 'after_or_equal:date_from')],
+            'date_to' => [...self::DATE_RULES, Rule::when($request->get('date_from') !== null, 'after_or_equal:date_from')],
         ], [
             ...$this->dateMessages('date_from', '2026-12-01'),
             ...$this->dateMessages('date_to', '2026-12-07'),
@@ -69,28 +77,24 @@ class CountOrdersByStatusTool extends Tool
     }
 
     /**
-     * Rules for an optional Y-m-d date.
-     * null means the same as a missing parameter (no filter).
-     * "" and " " are rejected: "filled" is an implicit rule, so it runs for blank strings,
-     * which Laravel would otherwise skip. It is added only for non-null values, because
-     * "filled" also fails for null.
-     * "bail" stops at the first failed rule, so the client gets one message, not several.
+     * Spec rule: null, "" and whitespace-only strings mean the same as a missing parameter.
+     * Clients such as MCP Inspector send "" for a cleared form field.
      *
-     * @return list<mixed>
+     * @param  list<string>  $fields
      */
-    private function dateRules(Request $request, string $field): array
+    private function treatBlankAsMissing(Request $request, array $fields): void
     {
-        return [
-            'bail',
-            'nullable',
-            Rule::when($request->get($field) !== null, 'filled'),
-            'string',
-            'date_format:Y-m-d',
-        ];
+        foreach ($fields as $field) {
+            $value = $request->get($field);
+
+            if (is_string($value) && trim($value) === '') {
+                $request->merge([$field => null]);
+            }
+        }
     }
 
     /**
-     * The same format message for every way a date can be wrong (blank, not a string, wrong format).
+     * The same format message for every way a date can be wrong (not a string, wrong format).
      *
      * @return array<string, string>
      */
@@ -99,7 +103,6 @@ class CountOrdersByStatusTool extends Tool
         $message = "{$field} must be a date in Y-m-d format, for example {$example}.";
 
         return [
-            "{$field}.filled" => $message,
             "{$field}.string" => $message,
             "{$field}.date_format" => $message,
         ];
@@ -114,11 +117,11 @@ class CountOrdersByStatusTool extends Tool
             'date_from' => $schema->string()
                 ->format('date')
                 ->nullable()
-                ->description('Count only orders created on or after this day (Y-m-d, UTC). null or omitted: no lower bound.'),
+                ->description('Count only orders created on or after this day (Y-m-d, UTC). null, empty string or omitted: no lower bound.'),
             'date_to' => $schema->string()
                 ->format('date')
                 ->nullable()
-                ->description('Count only orders created on or before this day (Y-m-d, UTC). null or omitted: no upper bound.'),
+                ->description('Count only orders created on or before this day (Y-m-d, UTC). null, empty string or omitted: no upper bound.'),
         ];
     }
 }

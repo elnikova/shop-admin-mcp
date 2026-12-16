@@ -69,7 +69,7 @@ Setup (all clients): `composer install`, `cp .env.example .env`, `php artisan ke
 - **Totals:** each list response includes the count of all rows that match the filters (before `limit`), shown as "Showing {returned} of {total}".
 - **Validation:** unknown status, `limit` outside 1–100, wrong date format (not `Y-m-d`) or `date_from` after `date_to` return a validation error with a clear message, never an exception or a 500.
   - **`null` = missing parameter (all tools).** An optional parameter sent as `null` behaves exactly as if it were left out (no filter, or its default). The tool's input schema marks such parameters as nullable: the parameter's own type plus `"null"`, e.g. `["string", "null"]` for a date, `["integer", "null"]` for `limit`, `["array", "null"]` for `status`.
-  - An empty or blank string (`""`, `" "`) is not `null`: it is a validation error with the same message as a wrong format.
+  - An empty or whitespace-only string (`""`, `" "`) also means a missing parameter, like `null`: clients such as MCP Inspector send `""` for a cleared form field. Any other value in a wrong format is a validation error.
 - **Empty result:** return a clear text such as "No orders found for status=paid, 2026-12-01..2026-12-07", not an empty array.
 - **Counts:** `count-orders-by-status` returns every status, including those with 0. The sum equals the total.
 - **"Without images":** a product with zero rows in `product_images`. **Assumption:** images live in a separate table, not in a `photo` column.

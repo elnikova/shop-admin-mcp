@@ -30,26 +30,30 @@ it('describes itself as read-only count-orders-by-status with optional nullable 
         ->and($tool['inputSchema'])->not->toHaveKey('required');
 });
 
-it('treats null in date_from, date_to or both as a missing parameter', function () {
+it('treats a null, empty or blank date in one or both fields as a missing parameter', function (?string $missing) {
     Order::factory()->createdAt('2026-06-01 10:00:00')->create();
     Order::factory()->createdAt('2026-06-10 10:00:00')->create();
     Order::factory()->createdAt('2026-06-14 10:00:00')->create();
 
-    ShopServer::tool(CountOrdersByStatusTool::class, ['date_from' => null, 'date_to' => null])
+    ShopServer::tool(CountOrdersByStatusTool::class, ['date_from' => $missing, 'date_to' => $missing])
         ->assertOk()
         ->assertSee('Orders by status (all time):')
-        ->assertStructuredContentPath('total', 3);
+        ->assertStructuredContentPaths(['date_from' => null, 'date_to' => null, 'total' => 3]);
 
-    ShopServer::tool(CountOrdersByStatusTool::class, ['date_from' => null, 'date_to' => '2026-06-12'])
+    ShopServer::tool(CountOrdersByStatusTool::class, ['date_from' => $missing, 'date_to' => '2026-06-12'])
         ->assertOk()
         ->assertSee('until 2026-06-12')
-        ->assertStructuredContentPath('total', 2);
+        ->assertStructuredContentPaths(['date_from' => null, 'total' => 2]);
 
-    ShopServer::tool(CountOrdersByStatusTool::class, ['date_from' => '2026-06-05', 'date_to' => null])
+    ShopServer::tool(CountOrdersByStatusTool::class, ['date_from' => '2026-06-05', 'date_to' => $missing])
         ->assertOk()
         ->assertSee('from 2026-06-05')
-        ->assertStructuredContentPath('total', 2);
-});
+        ->assertStructuredContentPaths(['date_to' => null, 'total' => 2]);
+})->with([
+    'null' => [null],
+    'empty string' => [''],
+    'blank string' => ['  '],
+]);
 
 it('returns every status, including zeros, and a total equal to the sum', function () {
     Order::factory()->count(3)->status(OrderStatus::Paid)->create();
@@ -124,12 +128,10 @@ it('returns a validation error for a wrong date format', function (array $argume
     'date_from d-m-Y' => [['date_from' => '16-12-2026'], 'date_from must be a date in Y-m-d format'],
     'date_to with time' => [['date_to' => '2026-12-16 10:00'], 'date_to must be a date in Y-m-d format'],
     'impossible date' => [['date_from' => '2026-02-30'], 'date_from must be a date in Y-m-d format'],
-    'empty date_from' => [['date_from' => ''], 'date_from must be a date in Y-m-d format'],
-    'blank date_to' => [['date_to' => ' '], 'date_to must be a date in Y-m-d format'],
-    'empty date_from with date_to' => [['date_from' => '', 'date_to' => '2026-06-10'], 'date_from must be a date in Y-m-d format'],
-    'empty date_to' => [['date_to' => ''], 'date_to must be a date in Y-m-d format'],
-    'empty date_from with null date_to' => [['date_from' => '', 'date_to' => null], 'date_from must be a date in Y-m-d format'],
+    'date with surrounding spaces' => [['date_from' => ' 2026-06-10 '], 'date_from must be a date in Y-m-d format'],
     'wrong date_to with null date_from' => [['date_from' => null, 'date_to' => '10.06.2026'], 'date_to must be a date in Y-m-d format'],
+    'wrong date_to with empty date_from' => [['date_from' => '', 'date_to' => 'bad'], 'date_to must be a date in Y-m-d format'],
+    'wrong date_from with blank date_to' => [['date_from' => 'bad', 'date_to' => ' '], 'date_from must be a date in Y-m-d format'],
     'number instead of date' => [['date_from' => 20260610], 'date_from must be a date in Y-m-d format'],
 ]);
 

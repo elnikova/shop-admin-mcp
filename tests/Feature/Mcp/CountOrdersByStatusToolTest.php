@@ -18,15 +18,20 @@ function zeroCounts(): array
     return array_fill_keys(OrderStatus::values(), 0);
 }
 
-it('describes itself as read-only count-orders-by-status with optional nullable date_from and date_to', function () {
+it('describes itself as read-only count-orders-by-status with optional string date_from and date_to', function () {
     $tool = app(CountOrdersByStatusTool::class)->toArray();
     $properties = (array) $tool['inputSchema']['properties'];
 
     expect($tool['name'])->toBe('count-orders-by-status')
         ->and($tool['annotations']['readOnlyHint'])->toBeTrue()
         ->and(array_keys($properties))->toBe(['date_from', 'date_to'])
-        ->and($properties['date_from']['type'])->toBe(['string', 'null'])
-        ->and($properties['date_to']['type'])->toBe(['string', 'null'])
+        ->and($properties['date_from']['type'])->toBe('string')
+        ->and($properties['date_to']['type'])->toBe('string')
+        ->and($properties['date_from']['description'])->toEndWith('Omit for no lower bound.')
+        ->and($properties['date_to']['description'])->toEndWith('Omit for no upper bound.')
+        ->and($properties['date_from']['description'].$properties['date_to']['description'])
+        ->not->toContain('null')
+        ->not->toContain('empty')
         ->and($tool['inputSchema'])->not->toHaveKey('required');
 });
 

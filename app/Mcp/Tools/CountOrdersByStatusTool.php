@@ -109,6 +109,9 @@ class CountOrdersByStatusTool extends Tool
     }
 
     /**
+     * The schema stays simple for clients: optional strings only. The server is more lenient
+     * than the schema and also treats null and blank strings as omitted (treatBlankAsMissing, nullable).
+     *
      * @return array<string, Type>
      */
     public function schema(JsonSchema $schema): array
@@ -116,12 +119,10 @@ class CountOrdersByStatusTool extends Tool
         return [
             'date_from' => $schema->string()
                 ->format('date')
-                ->nullable()
-                ->description('Count only orders created on or after this day (Y-m-d, UTC). null, empty string or omitted: no lower bound.'),
+                ->description('Count only orders created on or after this day (Y-m-d, UTC). Omit for no lower bound.'),
             'date_to' => $schema->string()
                 ->format('date')
-                ->nullable()
-                ->description('Count only orders created on or before this day (Y-m-d, UTC). null, empty string or omitted: no upper bound.'),
+                ->description('Count only orders created on or before this day (Y-m-d, UTC). Omit for no upper bound.'),
         ];
     }
 }

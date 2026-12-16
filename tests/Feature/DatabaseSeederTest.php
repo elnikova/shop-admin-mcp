@@ -26,6 +26,24 @@ it('seeds the demo shop data', function () {
     expect($statuses)->toBe(collect(OrderStatus::values())->sort()->values()->all());
 });
 
+it('seeds exactly the order counts per status that README shows', function () {
+    $this->seed();
+
+    $seeded = Order::query()
+        ->selectRaw('status, count(*) as orders')
+        ->groupBy('status')
+        ->pluck('orders', 'status')
+        ->map(fn ($orders): int => (int) $orders)
+        ->all();
+
+    $readme = array_map(fn (array $cells): int => (int) $cells[0], readmeTableRows(readmeSection('## Demo data')));
+
+    ksort($seeded);
+    ksort($readme);
+
+    expect($readme)->toBe($seeded);
+});
+
 it('seeds orders only within the last 90 days', function () {
     $this->travelTo('2026-06-15 12:00:00');
 

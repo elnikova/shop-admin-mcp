@@ -3,6 +3,7 @@
 namespace App\Mcp\Tools;
 
 use App\Enums\OrderStatus;
+use App\Mcp\Resources\OrdersTableApp;
 use App\Mcp\Tools\Concerns\ValidatesDateRange;
 use App\Mcp\Tools\Concerns\ValidatesLimit;
 use App\Models\Order;
@@ -15,6 +16,7 @@ use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Attributes\Name;
+use Laravel\Mcp\Server\Attributes\RendersApp;
 use Laravel\Mcp\Server\Attributes\Title;
 use Laravel\Mcp\Server\Tool;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
@@ -23,6 +25,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 #[Title('List orders')]
 #[Description('Lists shop orders, newest first: number, status, created_at (ISO 8601, UTC), total_cents (integer, minor units) and currency. Filter by one or more statuses and by creation day (date_from / date_to, inclusive, Y-m-d, UTC). Reports how many orders match in total ("Showing 20 of 134"). Never returns customer data.')]
 #[IsReadOnly]
+#[RendersApp(resource: OrdersTableApp::class)]
 class ListOrdersTool extends Tool
 {
     use ValidatesDateRange;

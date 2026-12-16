@@ -56,7 +56,7 @@ Setup (all clients): `composer install`, `cp .env.example .env`, `php artisan ke
 **Then, in any client:**
 1. Admin asks: "Show paid orders from last week that are not shipped yet."
 2. The client calls `list-orders` with `status=["paid"]`, `date_from`, `date_to`.
-3. The server validates input, queries the database and returns a text table with "Showing N of M". If the client supports MCP Apps, it also shows the Vue table.
+3. The server validates input, queries the database and returns a text table with "Showing N of M". If the client supports MCP Apps, it also shows the orders table.
 4. Admin asks: "Which products have no photo?" and gets SKU and name with "Showing N of M".
 
 ## 6. Rules
@@ -95,11 +95,11 @@ Based on the idea and the `laravel/mcp` docs and source (checked 2026-12-16): th
 - **README numbers:** only numbers that do not depend on the current date: total orders, products, products without images, counts by status across all time. No "last 7 days" figures. Exception: one example report, marked as an example and naming the day the demo data was seeded, may show daily counts, dates and order numbers from that seed.
 - **Tests** in `tests/Feature/Mcp/*` with the package helpers: `ShopServer::tool(ListOrdersTool::class, [...])->assertOk()->assertSee(...)`, `->assertHasErrors([...])`, `->assertDontSee(...)` if available. HTTP tests for 401 on the web route. The privacy test (`tests/Feature/Mcp/PrivacyTest.php`) reads the tool list from `ShopServer` itself (`createContext()->tools()`), so a newly registered tool is called automatically; each tool needs an entry in the test's `privacyChecks()` naming the records it must return, and the test fails for a tool without one. It creates a customer with known name, email, phone and address, that customer's orders and a product without images; for each tool it first asserts the call succeeds and returns those records (text and structured content), then that none of the customer values appear in the text or the structured content: the full fields and the first and last name on their own (case-insensitive), and the phone as digits only, compared with spaces and hyphens removed from the response.
 - **MCP Apps (stage 3).** Supported since `laravel/mcp` v0.7.0 (PR #196); the Laravel docs page has no Apps section yet, so the source and PR are the reference.
-  - `php artisan make:mcp-app-resource OrdersTableApp` creates `app/Mcp/Resources/OrdersTableApp.php` (extends `Laravel\Mcp\Server\AppResource`, `ui://` scheme, MIME `text/html;profile=mcp-app`) and the view `resources/views/mcp/orders-table-app.blade.php`.
+  - `php artisan make:mcp-app-resource OrdersTableApp` creates `app/Mcp/Resources/OrdersTableApp.php` (extends `Laravel\Mcp\Server\AppResource`, MIME `text/html;profile=mcp-app`) and the view `resources/views/mcp/orders-table-app.blade.php`. The resource sets `#[Uri('ui://orders-table')]` and `#[AppMeta(domain: false)]`: the stdio server has no URL to hash for `ui.domain`, and the app runs no OAuth flow of its own.
   - `ListOrdersTool` gets `#[RendersApp(resource: OrdersTableApp::class)]` (`Laravel\Mcp\Server\Attributes\RendersApp`), which adds `_meta.ui.resourceUri` to the tool listing. The server advertises the UI capability once an `AppResource` is registered.
-  - The view uses the `<x-mcp::app>` Blade component, which inlines the package's JS SDK (`createMcpApp`, `app.callTool(...)`).
+  - The view uses the `<x-mcp::app>` Blade component, which inlines the package's JS SDK (`createMcpApp`, `app.onToolResult(...)`, `app.callServerTool(...)`, `app.autoResize()`). The SDK applies the host theme: `data-theme` and `color-scheme` on `<html>`, host style variables (`--color-*`, `--font-*`) on `:root`; the view gives `light-dark()` fallbacks. No external scripts, styles or CDNs.
   - Vue: built with Vite into one JS bundle and inlined into the view's `head` slot. **Assumption:** this works inside `<x-mcp::app>`; the package expects no npm or Vite, so Vue is our own addition.
-  - **Assumption:** the app gets the orders from the result of the `list-orders` call that opened it; if the SDK only allows `app.callTool`, the app calls `list-orders` again with the same arguments (still read-only, no customer data).
+  - **Confirmed (step 10):** the app gets the orders from the result of the `list-orders` call that opened it (`app.onToolResult`, which receives `structuredContent`); it never calls a tool itself. An error result, or one without `structuredContent.orders`, shows the tool's error text, not "No orders found".
 
 ## 8. Acceptance criteria
 
@@ -119,14 +119,14 @@ Based on the idea and the `laravel/mcp` docs and source (checked 2026-12-16): th
 14. stdio: `php artisan mcp:start shop` answers `tools/list` with the 3 tools without any token (smoke test or documented manual check).
 15. Every tool has Pest tests; tests use only factories and frozen time, never the demo seeder (except criterion 1). CI is green on PHP 8.3 and 8.4 for the main branch.
 16. Prompt `daily-shop-report` is listed by `prompts/list` and its text names all three tools.
-17. Stage 3: `tools/list` shows `_meta.ui.resourceUri` on `list-orders` pointing to the `ui://` resource; in a client with MCP Apps support the Vue table shows the same rows as the text result; in a client without support the text result still works.
+17. Stage 3: `tools/list` shows `_meta.ui.resourceUri` on `list-orders` pointing to the `ui://` resource; in a client with MCP Apps support the table (plain JS from step 10, Vue if step 11 adopts it) shows the same rows as the text result; in a client without support the text result still works.
 18. Stage 4: README has setup in 5 commands or fewer; config for Claude Desktop (stdio), Claude Code (HTTP + token) and MCP Inspector (HTTP + token); a GIF; the tool list; a "Limitations / next steps" section; and only numbers that do not depend on the current date (except the example report marked with its seed day, see §7 "README numbers").
 
 ## 9. Risks
 
 - **MCP Apps + Vue (medium).** `laravel/mcp` supports MCP Apps (`AppResource`, `#[RendersApp]`), but only Blade with the inlined SDK is shown; Vue via Vite is not covered, and the official docs have no Apps section yet. Fallback: plain JS in the Blade view, or keep the text table only.
 - **MCP Apps API churn (medium).** The classes were renamed during the PR (`UiResource` → `AppResource`) and `ui.domain` handling changed in v0.8.2 and v1.1.2. Pin `laravel/mcp` in `composer.lock`; CI catches breaks.
-- **Client support for MCP Apps (medium).** Clients render MCP Apps differently or not at all. Text output must always stay complete.
+- **Client support for MCP Apps (medium).** Clients render MCP Apps differently or not at all. Clients that support MCP Apps show the table; the rest get the full text result, so text output must always stay complete.
 - **Privacy leak by accident (medium).** A later change could eager-load `customer`. Criterion 11 guards it.
 - **Token approach (low).** Sanctum bearer token is fine for a demo but is not the MCP auth spec (OAuth). README says so openly. HTTP routes also validate the `Origin` header since `laravel/mcp` v1.2.0; Inspector setup must allow for it.
 - **Fake data looks fake (low).** Fixed seed and realistic product names make the GIF convincing.
@@ -144,6 +144,8 @@ Each step ends in a working, committable state.
 7. HTTP route + Sanctum + `shop:token`, stdio smoke check, with tests (13, 14).
 8. Prompt `daily-shop-report`, with test (16).
 9. First README draft, text only, with a text example of the daily report (before stage 3, so the project is showable even if stage 3 slips). `ReadmeTest` keeps tool and prompt names, arguments and numbers in the README in step with the code.
-10. Spike: `make:mcp-app-resource` with a plain Blade table, then try inlining a Vue bundle (half a day max). Decide Vue / plain JS fallback.
+10. `make:mcp-app-resource` with a plain Blade + JS table (styled, tested, checked in MCP Inspector and Claude Desktop), then a separate Vue spike outside the committed code (half a day max). Decide Vue / plain JS.
 11. Vue table via MCP Apps, with a test for the tool's `_meta.ui.resourceUri` (17).
 12. Final README in English: architecture, limitations, next steps, a Demo section with screenshots and the demo GIF, CI badge once the repository has a GitHub remote, `git clone <url>` and `cd` as the first Quick start commands once the repository address is known (18).
+13. Next: `list-orders` can sort oldest first as well as newest first (an optional sort argument, newest first stays the default), with tests.
+14. Next: `daily-shop-report` lists the oldest orders waiting for shipment (uses step 13) and does not repeat the table's rows in its text when the client has shown the orders table.

@@ -25,6 +25,11 @@ jobs:
           extensions: mbstring, pdo_sqlite, sqlite3
           coverage: none
 
+      # The orders table tests run its JavaScript in Node; in CI they fail rather than skip without it.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.19.0'
+
       - name: Install dependencies
         run: composer install --no-interaction --prefer-dist --no-progress
 

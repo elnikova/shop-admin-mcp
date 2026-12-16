@@ -11,7 +11,7 @@ use Laravel\Mcp\Server\Tool;
 use Laravel\Mcp\Server\Transport\FakeTransporter;
 
 /*
- * Spec criterion 11: no tool or prompt response contains customer data.
+ * Spec criterion 11: no tool, prompt or resource response contains customer data.
  * The tool list comes from ShopServer itself, so a tool added to the server is checked here
  * without changing this file's loop; it only needs an entry in privacyChecks() saying which
  * records it must find, so the test can never pass on an empty response.
@@ -231,5 +231,26 @@ it('returns no customer data from any prompt', function () {
         $found = customerDataIn(responseText($response));
 
         expect($found)->toBe([], "The prompt [{$name}] returned customer data (".implode(', ', $found).').');
+    }
+});
+
+it('returns no customer data from any resource', function () {
+    $customer = Customer::factory()->create(PRIVATE_CUSTOMER);
+    Order::factory()->for($customer)->status(OrderStatus::Paid)->createdAt('2026-06-12 10:00:00')->create(['number' => 'ORD-900001']);
+
+    $resources = app(ShopServer::class, ['transport' => new FakeTransporter])->createContext()->resources()->values()->all();
+
+    expect($resources)->not->toBeEmpty();
+
+    foreach ($resources as $resource) {
+        $response = ShopServer::resource($resource)->assertOk();
+        $content = responseText($response);
+
+        // Prove the read returned the page, so the leak check below cannot pass on an empty answer.
+        expect($content)->not->toBe('');
+
+        $found = customerDataIn($content);
+
+        expect($found)->toBe([], "The resource [{$resource->uri()}] returned customer data (".implode(', ', $found).').');
     }
 });

@@ -3,6 +3,7 @@
 namespace App\Mcp\Servers;
 
 use App\Mcp\Prompts\DailyShopReportPrompt;
+use App\Mcp\Resources\OrdersTableApp;
 use App\Mcp\Tools\CountOrdersByStatusTool;
 use App\Mcp\Tools\ListOrdersTool;
 use App\Mcp\Tools\ListProductsWithoutImagesTool;
@@ -23,7 +24,7 @@ class ShopServer extends Server
     ];
 
     protected array $resources = [
-        //
+        OrdersTableApp::class,
     ];
 
     protected array $prompts = [

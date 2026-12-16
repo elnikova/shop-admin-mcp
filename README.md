@@ -218,7 +218,7 @@ Tests use factories and frozen time, never the demo seeder (except the seeder's 
 - The rate limit is per IP. Behind a proxy, configure trusted proxies, or all clients share one limit.
 - No revenue totals: no tool sums money, and orders come in different currencies.
 - `list-orders` sorts newest first only.
-- Planned: a read-only orders table shown inside the client through MCP Apps.
+- Clients that support MCP Apps also show `list-orders` as a read-only orders table; other clients get the full text result. The table has no sorting, paging or editing.
 
 ## License
 

@@ -3,6 +3,7 @@
 namespace App\Mcp\Servers;
 
 use App\Mcp\Tools\CountOrdersByStatusTool;
+use App\Mcp\Tools\ListOrdersTool;
 use Laravel\Mcp\Server;
 use Laravel\Mcp\Server\Attributes\Instructions;
 use Laravel\Mcp\Server\Attributes\Name;
@@ -15,6 +16,7 @@ class ShopServer extends Server
 {
     protected array $tools = [
         CountOrdersByStatusTool::class,
+        ListOrdersTool::class,
     ];
 
     protected array $resources = [

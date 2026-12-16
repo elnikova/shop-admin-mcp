@@ -1,6 +1,6 @@
 {
     "$schema": "https://getcomposer.org/schema.json",
-    "name": "laravel/laravel",
+    "name": "elnikova/shop-admin-mcp",
     "type": "project",
     "description": "Read-only MCP server for shop administrators, built with Laravel",
     "keywords": ["laravel", "mcp", "model-context-protocol"],

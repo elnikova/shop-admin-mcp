@@ -172,10 +172,10 @@ Sample output, written by the client from the tool results on demo data seeded o
 ```text
 Daily shop report for 2026-12-10 (UTC)
 
-Orders on 2026-12-10: 3 in total. shipped: 1, refunded: 2.
-Waiting for shipment as of now: 77 orders. The oldest was created on 2026-09-18 (ORD-212119). Only the 10 oldest are listed; newer ones are not shown.
-  ORD-212119 | processing | 2026-09-18 | 954.05 USD
-  ORD-927670 | paid | 2026-09-19 | 703.60 EUR
+Orders on 2026-12-10: 3 in total. pending: 1, shipped: 1, cancelled: 1.
+Waiting for shipment as of now: 77 orders. The oldest was created on 2026-09-17 (ORD-212119). Only the 10 oldest are listed; newer ones are not shown.
+  ORD-212119 | processing | 2026-09-17 | 954.05 USD
+  ORD-927670 | paid | 2026-09-18 | 703.60 EUR
   ORD-491628 | processing | 2026-09-19 | 1945.97 USD
   ...
 Products without images as of now: 12, for example SKU-12615 Leather Water Bottle, SKU-13617 Wireless Water Bottle.

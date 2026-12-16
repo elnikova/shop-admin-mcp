@@ -1,6 +1,6 @@
 # Spec: Shop Admin MCP Server (portfolio demo)
 
-Status: draft v3 · Date: 2026-12-16 · Project state: empty folder, greenfield
+Status: implemented (steps 1–14) · Date: 2026-12-16 · Repository: https://github.com/elnikova/shop-admin-mcp
 
 ## 1. Problem
 
@@ -10,9 +10,9 @@ For the portfolio, the project must show production habits in Laravel + AI work:
 
 ## 2. Goal
 
-A small, public Laravel repository with an MCP server built on `laravel/mcp`, exposing three read-only tools over fake shop data, that a reviewer can understand in about 2 minutes (README + GIF) and run locally in under 5 minutes.
+A small, public Laravel repository with an MCP server built on `laravel/mcp`, exposing three read-only tools over fake shop data, that a reviewer can understand in about 2 minutes (README + screenshots) and run locally in under 5 minutes.
 
-**Assumption:** the main audience is hiring managers and clients looking for Laravel + AI work, so README and GIF matter as much as tests and CI.
+**Assumption:** the main audience is hiring managers and clients looking for Laravel + AI work, so README and screenshots matter as much as tests and CI.
 
 ## 3. First version (scope)
 
@@ -24,10 +24,10 @@ A small, public Laravel repository with an MCP server built on `laravel/mcp`, ex
   3. `list-products-without-images`: returns `sku` and `name` per product that has no image. Optional `limit` (default 20, max 100), `active_only` (boolean, default true). Sort: by SKU.
 - Both list tools report the total match count: `total_matching` in structured content and "Showing 20 of 134" in the text.
 - One prompt `daily-shop-report` that tells the client to use all three tools and write a short summary.
-- Two transports: local stdio (for Claude Desktop) and HTTP with a bearer token (for Claude Code and MCP Inspector).
+- Two transports: local stdio (for Claude Desktop and Claude Code) and HTTP with a bearer token (for Claude Code and MCP Inspector).
 - Pest tests for every tool, GitHub Actions CI.
 - Stage 3: a read-only orders table in plain JavaScript, shown inside the client through MCP Apps (`#[RendersApp]`).
-- Stage 4: README in English with a demo GIF and connection config for all three clients.
+- Stage 4: README in English with screenshots, an architecture diagram, design decisions and connection config for all three clients. A demo GIF is optional.
 
 ## 4. Out of scope
 
@@ -42,7 +42,7 @@ A small, public Laravel repository with an MCP server built on `laravel/mcp`, ex
 
 ## 5. User flow
 
-Setup (all clients): `composer install`, `cp .env.example .env`, `php artisan key:generate`, `php artisan migrate --seed`.
+Setup (all clients): `git clone`, `cd`, `composer install`, `cp .env.example .env`, `php artisan key:generate`, `php artisan migrate --seed`.
 
 **A. Claude Desktop (local stdio, no token)**
 1. Developer adds the server to `claude_desktop_config.json`: command `php`, args `["<path>/artisan", "mcp:start", "shop"]` (example in README).
@@ -50,8 +50,8 @@ Setup (all clients): `composer install`, `cp .env.example .env`, `php artisan ke
 
 **B. Claude Code and MCP Inspector (HTTP + token)**
 1. Developer runs `php artisan serve` and `php artisan shop:token` (prints a token).
-2. Claude Code: `claude mcp add --transport http shop http://127.0.0.1:8000/mcp/shop --header "Authorization: Bearer <token>"`.
-3. MCP Inspector: `php artisan mcp:inspector mcp/shop`, then add the `Authorization` header in the Inspector UI.
+2. Claude Code: `claude mcp add --transport http shop-http http://127.0.0.1:8000/mcp/shop --header "Authorization: Bearer <token>"`.
+3. MCP Inspector: set `APP_URL` in `.env` to the address of `php artisan serve`, run `php artisan mcp:inspector mcp/shop`, then add the `Authorization` header in the Inspector UI.
 
 **Then, in any client:**
 1. Admin asks: "Show paid orders from last week that are not shipped yet."
@@ -78,16 +78,17 @@ Setup (all clients): `composer install`, `cp .env.example .env`, `php artisan ke
 - **Counts:** `count-orders-by-status` returns every status, including those with 0. The sum equals the total.
 - **"Without images":** a product with zero rows in `product_images`. **Assumption:** images live in a separate table, not in a `photo` column.
 - **Auth:** the HTTP route requires `Authorization: Bearer <token>`; missing or wrong token gives 401. Sanctum personal access token on a single admin user, created by `shop:token`. Demo level, stated as such in README. The stdio transport has no token: it runs only as a local process started by the admin's own client.
+- **Rate limit:** 60 requests per minute per client IP on the HTTP route, then 429. It is checked before the token, so requests with a missing or wrong token count too.
 - **Dates** are stored in UTC and returned in ISO 8601.
 
 ## 7. Technical notes
 
-Based on the idea and the `laravel/mcp` docs and source (checked 2026-12-16): the project folder is empty, so there is no code to follow yet.
+Based on the `laravel/mcp` docs and source (checked 2026-12-16) and kept in step with the code.
 
 - **Stack:** Laravel 13 (latest stable, released 2026-03-17), PHP 8.3+, `laravel/mcp` ^1.4 (latest tag v1.4.0), `laravel/sanctum`, Pest, SQLite for local and CI. CI matrix: PHP 8.3 and 8.4.
 - **Server:** `app/Mcp/Servers/ShopServer.php` (`php artisan make:mcp-server`), registered in `routes/ai.php`:
   - `Mcp::local('shop', ShopServer::class)` — started by `php artisan mcp:start shop`.
-  - `Mcp::web('/mcp/shop', ShopServer::class)->middleware('auth:sanctum')`.
+  - `Mcp::web('/mcp/shop', ShopServer::class)->middleware([ThrottleMcpRequests::class, 'auth:sanctum'])`. `app/Http/Middleware/ThrottleMcpRequests.php` wraps Laravel's throttle so that it runs before authentication.
 - **Tools** in `app/Mcp/Tools/`: `CountOrdersByStatusTool`, `ListOrdersTool`, `ListProductsWithoutImagesTool`. Each defines `schema(JsonSchema $schema)` and validates in `handle(Request $request)` with `$request->validate([...])`.
 - **Prompt:** `app/Mcp/Prompts/DailyShopReportPrompt.php`. For orders waiting for shipment it asks for `list-orders` with `status=["paid","processing"]`, `sort="oldest"`, `limit=10`. The report names the count and the oldest order by creation date; the data has no payment date, so the prompt never speaks of how long an order has waited. It lists up to 10 orders, oldest first, and skips the list (and the "only the 10 oldest are listed" note) only when the client knows for certain that it has shown the orders table for that call. With no orders waiting, the report says "No orders are waiting for shipment.", names no oldest order and does not suggest checking shipments.
 - **Queries** in small classes (`app/Queries/`) that return `{items, total}`; tools stay thin. `ListOrdersQuery` selects only `number, status, created_at, total, currency`; `ListOrdersTool` returns the `total` column as `total_cents`. `ListProductsWithoutImagesQuery` selects only `sku, name` (`whereDoesntHave('images')`). Shared input handling lives in traits in `app/Mcp/Tools/Concerns/`: `TreatsBlankAsMissing` (null and blank = omitted, all tools), `ValidatesDateRange` (date filters, every tool with dates) and `ValidatesLimit` (`limit` rules, messages, default and schema, both list tools).
@@ -121,7 +122,7 @@ Based on the idea and the `laravel/mcp` docs and source (checked 2026-12-16): th
 15. Every tool has Pest tests; tests use only factories and frozen time, never the demo seeder (except criterion 1). CI is green on PHP 8.3 and 8.4 for the main branch.
 16. Prompt `daily-shop-report` is listed by `prompts/list` and its text names all three tools.
 17. Stage 3: `tools/list` shows `_meta.ui.resourceUri` on `list-orders` pointing to the `ui://` resource; in a client with MCP Apps support the plain JavaScript table shows the same rows and the same sort ("newest first" / "oldest first") as the text result; in a client without support the text result still works.
-18. Stage 4: README has setup in 5 commands or fewer; config for Claude Desktop (stdio), Claude Code (HTTP + token) and MCP Inspector (HTTP + token); a GIF; the tool list; a "Limitations / next steps" section; and only numbers that do not depend on the current date (except the example report marked with its seed day, see §7 "README numbers").
+18. Stage 4: README has setup in 6 commands or fewer, including `git clone` and `cd`, checked on a clean clone; config for Claude Desktop (stdio), Claude Code (HTTP + token) and MCP Inspector (HTTP + token); screenshots; an architecture diagram; a "Design decisions" section; a CI badge; the tool list; a "Limitations / next steps" section; and only numbers that do not depend on the current date (except the example report marked with its seed day, see §7 "README numbers").
 19. `list-orders` with `sort` omitted, `null`, blank or `"newest"` returns the same text as before the parameter existed; with `sort="oldest"` the text starts "Showing N of M orders, oldest first" and `filters.sort` is `"oldest"`.
 20. `daily-shop-report` asks for `list-orders` with `sort="oldest"` and `limit=10`, names the oldest order by creation date, lists the orders unless the orders table is certainly shown, says plainly when no orders are waiting (no oldest order, no advice to check shipments), and never calls `created_at` a payment date.
 
@@ -132,7 +133,7 @@ Based on the idea and the `laravel/mcp` docs and source (checked 2026-12-16): th
 - **Client support for MCP Apps (medium).** Clients render MCP Apps differently or not at all. Clients that support MCP Apps show the table; the rest get the full text result, so text output must always stay complete.
 - **Privacy leak by accident (medium).** A later change could eager-load `customer`. Criterion 11 guards it.
 - **Token approach (low).** Sanctum bearer token is fine for a demo but is not the MCP auth spec (OAuth). README says so openly. HTTP routes also validate the `Origin` header since `laravel/mcp` v1.2.0; Inspector setup must allow for it.
-- **Fake data looks fake (low).** Fixed seed and realistic product names make the GIF convincing.
+- **Fake data looks fake (low).** Fixed seed and realistic product names make the screenshots convincing.
 
 ## 10. Build order
 
@@ -149,6 +150,6 @@ Each step ends in a working, committable state.
 9. First README draft, text only, with a text example of the daily report (before stage 3, so the project is showable even if stage 3 slips). `ReadmeTest` keeps tool and prompt names, arguments and numbers in the README in step with the code.
 10. `make:mcp-app-resource` with a plain Blade + JS table (styled, tested, checked in MCP Inspector and Claude Desktop).
 11. No Vue (see §7): the table stays plain JavaScript, with a test for the tool's `_meta.ui.resourceUri` (17).
-12. Final README in English: architecture, limitations, next steps, a Demo section with screenshots and the demo GIF, CI badge once the repository has a GitHub remote, `git clone <url>` and `cd` as the first Quick start commands once the repository address is known (18).
+12. Final README in English: screenshots, architecture diagram, design decisions, limitations and next steps, CI badge, `git clone` and `cd` as the first Quick start commands (18). A demo GIF is optional and not included.
 13. `list-orders` optional `sort` (`newest` default, `oldest`), shown in the text, structured content and orders table, with tests (4, 8, 17, 19).
 14. `daily-shop-report` asks for the oldest orders waiting for shipment (step 13) and repeats no table rows when the table is certainly shown, with tests (20).

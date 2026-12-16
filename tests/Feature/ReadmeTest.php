@@ -142,6 +142,36 @@ it('has valid Claude Desktop configs that start the shop server through an absol
     }
 });
 
+it('shows only local images that exist, in <img> and in every srcset entry', function () {
+    preg_match_all('/<img\b[^>]*\bsrc="([^"]+)"/i', readme(), $sources);
+    preg_match_all('/\bsrcset="([^"]+)"/i', readme(), $sourceSets);
+    preg_match_all('/!\[[^\]]*\]\(([^)\s]+)/', readme(), $markdownImages);
+
+    $paths = [...$sources[1], ...$markdownImages[1]];
+    foreach ($sourceSets[1] as $sourceSet) {
+        // "a.png 1x, b.png 2x": each entry is a URL, optionally followed by a descriptor.
+        foreach (explode(',', $sourceSet) as $entry) {
+            $paths[] = strtok(trim($entry), ' ');
+        }
+    }
+
+    $localPaths = array_unique(array_filter($paths, fn (string $path): bool => ! preg_match('#^[a-z][a-z0-9+.-]*:#i', $path)));
+
+    expect($localPaths)->not->toBeEmpty();
+    foreach ($localPaths as $path) {
+        expect(base_path($path))->toBeFile("README image [{$path}] does not exist.");
+    }
+});
+
+it('has a CI badge for a workflow that exists', function () {
+    preg_match_all('#actions/workflows/([^/\s)"]+)/badge\.svg#', readme(), $workflows);
+
+    expect($workflows[1])->not->toBeEmpty();
+    foreach (array_unique($workflows[1]) as $workflow) {
+        expect(base_path(".github/workflows/{$workflow}"))->toBeFile("Badge workflow [{$workflow}] does not exist.");
+    }
+});
+
 it('contains no real token, only the <token> placeholder', function () {
     expect(readme())->not->toMatch('/\d+\|[A-Za-z0-9]{40,}/');
 

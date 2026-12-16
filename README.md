@@ -1,6 +1,10 @@
 # Shop Admin MCP
 
+[![CI](https://github.com/elnikova/shop-admin-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/elnikova/shop-admin-mcp/actions/workflows/ci.yml)
+
 A Laravel MCP server that lets a shop administrator ask an AI client (Claude Code, Claude Desktop, MCP Inspector) about shop data in plain language: orders by status, paid orders that have not shipped, products without a photo. It is built on [`laravel/mcp`](https://github.com/laravel/mcp), runs on fake demo data, is read-only, and never returns customer personal data.
+
+<img src="docs/images/chat-example.png" width="720" alt="Claude Desktop answers 'Show the 10 oldest orders waiting for shipment' with an orders table: 10 of 77 orders, oldest first">
 
 ## What it does
 
@@ -16,6 +20,8 @@ A Laravel MCP server that lets a shop administrator ask an AI client (Claude Cod
 Requires PHP 8.3+ with `pdo_sqlite`, and Composer.
 
 ```bash
+git clone https://github.com/elnikova/shop-admin-mcp.git
+cd shop-admin-mcp
 composer install
 cp .env.example .env
 php artisan key:generate
@@ -137,6 +143,13 @@ Returns every status, including those with 0, and the total.
 
 Each row has `number`, `status`, `created_at` (ISO 8601, UTC), `total_cents` (integer, minor units) and `currency`. `created_at` is when the order was created, not when it was paid or changed status. The structured content also has `filters` (including the applied `sort`), `returned` and `total_matching`. The text starts with the applied sort, for example "Showing 10 of 77 orders, oldest first"; the orders table shows the same line.
 
+In clients that support MCP Apps, the result is also shown as a table that follows the client's light or dark theme:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/orders-table-dark.png">
+  <img src="docs/images/orders-table-light.png" width="720" alt="Orders table with number, status, creation time in UTC and total, oldest orders first">
+</picture>
+
 ### `list-products-without-images`
 
 | Argument | Type | Default | Notes |
@@ -168,6 +181,28 @@ Waiting for shipment as of now: 77 orders. The oldest was created on 2026-09-18 
 Products without images as of now: 12, for example SKU-12615 Leather Water Bottle, SKU-13617 Wireless Water Bottle.
 Attention: 77 orders (paid or processing) are waiting for shipment.
 ```
+
+## Architecture
+
+```mermaid
+flowchart LR
+    client["AI client"] -->|"stdio, no token"| server["ShopServer"]
+    client -->|HTTP| limit["Rate limit"] --> auth["Sanctum token"] --> server
+    server --> prompt["daily-shop-report prompt"]
+    server --> tools["3 read-only tools"]
+    server --> app["Orders table (MCP App)"]
+    tools --> queries["Query classes"] --> db[("SQLite")]
+```
+
+Tools validate input and format the answer. Query classes read only the columns an answer needs. The orders table is a static page: it shows the result of the `list-orders` call that opened it and reads no data itself.
+
+## Design decisions
+
+- **`total_cents`, not `total`.** A model can read `125000` as 125,000 euros. The name states the unit, and the text answer shows `1250.00 EUR`.
+- **Rate limit before the token check.** Laravel runs authentication before throttling by default, so requests with a wrong token would never be counted. A small middleware puts the limit first, and tests cover it.
+- **A privacy test for every tool.** The test reads the tool list from the server and calls each tool with known customer data in the database. A new tool without a privacy check fails the test.
+- **Tool descriptions are part of the behavior.** While testing with a real client, the model took `created_at` for the payment date and drew a wrong conclusion. The description now says what the field means, and a test keeps that sentence.
+- **Plain JavaScript for the orders table, no Vue.** The table is read-only, so a framework would add a build step without any benefit.
 
 ## Security and privacy
 

@@ -5,12 +5,13 @@ use App\Mcp\Servers\ShopServer;
 use App\Models\Customer;
 use App\Models\Order;
 use App\Models\Product;
+use Laravel\Mcp\Server\Prompt;
 use Laravel\Mcp\Server\Testing\TestResponse;
 use Laravel\Mcp\Server\Tool;
 use Laravel\Mcp\Server\Transport\FakeTransporter;
 
 /*
- * Spec criterion 11: no tool response contains customer data.
+ * Spec criterion 11: no tool or prompt response contains customer data.
  * The tool list comes from ShopServer itself, so a tool added to the server is checked here
  * without changing this file's loop; it only needs an entry in privacyChecks() saying which
  * records it must find, so the test can never pass on an empty response.
@@ -132,6 +133,36 @@ function customerDataIn(string $haystack): array
     return array_values(array_unique($found));
 }
 
+/**
+ * Every prompt registered on ShopServer, resolved the same way the server resolves them.
+ *
+ * @return list<Prompt>
+ */
+function shopServerPrompts(): array
+{
+    return app(ShopServer::class, ['transport' => new FakeTransporter])
+        ->createContext()
+        ->prompts()
+        ->values()
+        ->all();
+}
+
+/**
+ * Per prompt name: the arguments to call it with and text it must contain,
+ * so the leak check cannot pass on an empty answer.
+ *
+ * @return array<string, array{arguments: array<string, mixed>, text: list<string>}>
+ */
+function privacyPromptChecks(): array
+{
+    return [
+        'daily-shop-report' => [
+            'arguments' => ['date' => '2026-06-12'],
+            'text' => ['daily shop report for 2026-06-12', 'list-orders with status='],
+        ],
+    ];
+}
+
 it('reads the tool list from ShopServer', function () {
     $names = array_map(fn (Tool $tool): string => $tool->name(), shopServerTools());
 
@@ -175,5 +206,30 @@ it('returns no customer data from any tool', function () {
 
             expect($found)->toBe([], "The tool [{$name}] returned customer data (".implode(', ', $found).") in its {$channel}.");
         }
+    }
+});
+
+it('returns no customer data from any prompt', function () {
+    $customer = Customer::factory()->create(PRIVATE_CUSTOMER);
+    Order::factory()->for($customer)->status(OrderStatus::Paid)->createdAt('2026-06-12 10:00:00')->create(['number' => 'ORD-900001']);
+
+    $checks = privacyPromptChecks();
+    $prompts = shopServerPrompts();
+
+    expect($prompts)->not->toBeEmpty();
+
+    foreach ($prompts as $prompt) {
+        $name = $prompt->name();
+
+        expect(array_key_exists($name, $checks))
+            ->toBeTrue("Add an entry for the prompt [{$name}] to privacyPromptChecks() in this test.");
+
+        $response = ShopServer::prompt($prompt, $checks[$name]['arguments'])
+            ->assertOk()
+            ->assertSee($checks[$name]['text']);
+
+        $found = customerDataIn(responseText($response));
+
+        expect($found)->toBe([], "The prompt [{$name}] returned customer data (".implode(', ', $found).').');
     }
 });

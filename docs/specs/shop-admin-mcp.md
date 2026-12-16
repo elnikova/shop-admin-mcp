@@ -1,0 +1,146 @@
+# Spec: Shop Admin MCP Server (portfolio demo)
+
+Status: draft v2 · Date: 2026-12-16 · Project state: empty folder, greenfield
+
+## 1. Problem
+
+A shop administrator answers the same questions every day: how many orders are in each status, which paid orders have not shipped, which products have no photo. Today this means clicking through admin screens. With an MCP server, the admin asks an AI client (Claude Desktop, Claude Code, MCP Inspector) in plain language and gets the answer from live shop data.
+
+For the portfolio, the project must show production habits in Laravel + AI work: typed tools with validated input, tests, CI, auth, privacy by design and a clear README. It must not be "I called an LLM API".
+
+## 2. Goal
+
+A small, public Laravel repository with an MCP server built on `laravel/mcp`, exposing three read-only tools over fake shop data, that a reviewer can understand in about 2 minutes (README + GIF) and run locally in under 5 minutes.
+
+**Assumption:** the main audience is hiring managers and clients looking for Laravel + AI work, so README and GIF matter as much as tests and CI.
+
+## 3. First version (scope)
+
+- Laravel 13 app with models and migrations: `Customer`, `Product`, `ProductImage`, `Order`. `Customer` exists so orders look real, but its data is never returned by any tool.
+- Seeders with fake data: about 50 customers, 80 products (about 15% without images), 300 orders spread over the last 90 days and all statuses.
+- MCP server `ShopServer` with three tools:
+  1. `count-orders-by-status`: count per status, plus total. Optional `date_from` / `date_to`.
+  2. `list-orders`: returns `number`, `status`, `created_at`, `total`, `currency` per order. Filters: `status` (one or more), `date_from`, `date_to`, `limit` (default 20, max 100). Sort: newest first.
+  3. `list-products-without-images`: SKU and name of products that have no image. Optional `limit` (default 20, max 100), `active_only` (default true).
+- Both list tools report the total match count: "Showing 20 of 134".
+- One prompt `daily-shop-report` that tells the client to use all three tools and write a short summary.
+- Two transports: local stdio (for Claude Desktop) and HTTP with a bearer token (for Claude Code and MCP Inspector).
+- Pest tests for every tool, GitHub Actions CI.
+- Stage 3: a read-only orders table in Vue, shown inside the client through MCP Apps (`#[RendersApp]`).
+- Stage 4: README in English with a demo GIF and connection config for all three clients.
+
+## 4. Out of scope
+
+- Any write action: changing status, refunds, editing products.
+- Any customer data in tool output: name, email, phone, address. No filter by customer.
+- Order line items (`OrderItem`), per-product sales stats.
+- OAuth (Passport), multi-tenant shops, user roles. Mentioned in README as next steps only.
+- Own chat UI or calls to an LLM API.
+- Classic admin panel (Blade, Filament, Nova).
+- In the MCP Apps table: editing, server-side pagination, sorting that calls back to the server.
+- Currency conversion, money reports, regions, real payment or shipping integrations.
+
+## 5. User flow
+
+Setup (all clients): `composer install`, `cp .env.example .env`, `php artisan key:generate`, `php artisan migrate --seed`.
+
+**A. Claude Desktop (local stdio, no token)**
+1. Developer adds the server to `claude_desktop_config.json`: command `php`, args `["<path>/artisan", "mcp:start", "shop"]` (example in README).
+2. Claude Desktop starts the server as a local process.
+
+**B. Claude Code and MCP Inspector (HTTP + token)**
+1. Developer runs `php artisan serve` and `php artisan shop:token` (prints a token).
+2. Claude Code: `claude mcp add --transport http shop http://127.0.0.1:8000/mcp/shop --header "Authorization: Bearer <token>"`.
+3. MCP Inspector: `php artisan mcp:inspector mcp/shop`, then add the `Authorization` header in the Inspector UI.
+
+**Then, in any client:**
+1. Admin asks: "Show paid orders from last week that are not shipped yet."
+2. The client calls `list-orders` with `status=["paid"]`, `date_from`, `date_to`.
+3. The server validates input, queries the database and returns a text table with "Showing N of M". If the client supports MCP Apps, it also shows the Vue table.
+4. Admin asks: "Which products have no photo?" and gets SKU and name with "Showing N of M".
+
+## 6. Rules
+
+- **Read-only.** No tool writes to the database. All tools carry `#[IsReadOnly]` (`Laravel\Mcp\Server\Tools\Annotations\IsReadOnly`).
+- **No customer data.** No tool response (text, structured content or MCP App data) contains customer name, email, phone or address. Queries select only the needed columns; `Customer` is never eager-loaded into tool output.
+- **Statuses** (enum `OrderStatus`): `pending`, `paid`, `processing`, `shipped`, `delivered`, `cancelled`, `refunded`. **Assumption:** this list is enough for the demo.
+- **Money:** `orders.total` is an unsigned integer in minor units (cents), `orders.currency` is an ISO 4217 code. No floats anywhere. **Assumption:** the response gives `total` as the integer in minor units plus `currency`; the text table also shows it formatted, e.g. `1250.00 EUR`. **Assumption:** seeders use only currencies with 2 minor digits (EUR, USD).
+- **Order number:** unique human-readable string, e.g. `ORD-000123`.
+- **Totals:** each list response includes the count of all rows that match the filters (before `limit`), shown as "Showing {returned} of {total}".
+- **Validation:** unknown status, `limit` outside 1–100, wrong date format (not `Y-m-d`) or `date_from` after `date_to` return a validation error with a clear message, never an exception or a 500.
+  - **`null` = missing parameter (all tools).** An optional parameter sent as `null` behaves exactly as if it were left out (no filter, or its default). The tool's input schema marks such parameters as nullable: the parameter's own type plus `"null"`, e.g. `["string", "null"]` for a date, `["integer", "null"]` for `limit`, `["array", "null"]` for `status`.
+  - An empty or blank string (`""`, `" "`) is not `null`: it is a validation error with the same message as a wrong format.
+- **Empty result:** return a clear text such as "No orders found for status=paid, 2026-12-01..2026-12-07", not an empty array.
+- **Counts:** `count-orders-by-status` returns every status, including those with 0. The sum equals the total.
+- **"Without images":** a product with zero rows in `product_images`. **Assumption:** images live in a separate table, not in a `photo` column.
+- **Auth:** the HTTP route requires `Authorization: Bearer <token>`; missing or wrong token gives 401. Sanctum personal access token on a single admin user, created by `shop:token`. Demo level, stated as such in README. The stdio transport has no token: it runs only as a local process started by the admin's own client.
+- **Dates** are stored in UTC and returned in ISO 8601.
+
+## 7. Technical notes
+
+Based on the idea and the `laravel/mcp` docs and source (checked 2026-12-16): the project folder is empty, so there is no code to follow yet.
+
+- **Stack:** Laravel 13 (latest stable, released 2026-03-17), PHP 8.3+, `laravel/mcp` ^1.4 (latest tag v1.4.0), `laravel/sanctum`, Pest, SQLite for local and CI. CI matrix: PHP 8.3 and 8.4.
+- **Server:** `app/Mcp/Servers/ShopServer.php` (`php artisan make:mcp-server`), registered in `routes/ai.php`:
+  - `Mcp::local('shop', ShopServer::class)` — started by `php artisan mcp:start shop`.
+  - `Mcp::web('/mcp/shop', ShopServer::class)->middleware('auth:sanctum')`.
+- **Tools** in `app/Mcp/Tools/`: `CountOrdersByStatusTool`, `ListOrdersTool`, `ListProductsWithoutImagesTool`. Each defines `schema(JsonSchema $schema)` and validates in `handle(Request $request)` with `$request->validate([...])`.
+- **Prompt:** `app/Mcp/Prompts/DailyShopReportPrompt.php`.
+- **Queries** in small classes (`app/Queries/`) that return `{items, total}`; tools stay thin. `ListOrdersQuery` selects only `number, status, created_at, total, currency`.
+- **Data:** `orders(id, number unique, customer_id, status, total unsigned int, currency char(3), created_at, updated_at)`. Indexes: `orders(status, created_at)`, `product_images(product_id)`. Enum `app/Enums/OrderStatus.php` used in migration, factory, validation and schema.
+- **Seeders vs tests:** `DatabaseSeeder` uses a fixed seed (`fake()->seed(42)`) for the demo only. Tests never use the seeder (except the seeder's own test): each test builds its own data with factories and freezes time with `$this->travelTo('2026-06-15 12:00:00')`.
+- **README numbers:** only numbers that do not depend on the current date: total orders, products, products without images, counts by status across all time. No "last 7 days" figures.
+- **Tests** in `tests/Feature/Mcp/*` with the package helpers: `ShopServer::tool(ListOrdersTool::class, [...])->assertOk()->assertSee(...)`, `->assertHasErrors([...])`, `->assertDontSee(...)` if available. HTTP tests for 401 on the web route. A privacy test calls every tool and asserts no customer name, email, phone or address from the factories appears in the response.
+- **MCP Apps (stage 3).** Supported since `laravel/mcp` v0.7.0 (PR #196); the Laravel docs page has no Apps section yet, so the source and PR are the reference.
+  - `php artisan make:mcp-app-resource OrdersTableApp` creates `app/Mcp/Resources/OrdersTableApp.php` (extends `Laravel\Mcp\Server\AppResource`, `ui://` scheme, MIME `text/html;profile=mcp-app`) and the view `resources/views/mcp/orders-table-app.blade.php`.
+  - `ListOrdersTool` gets `#[RendersApp(resource: OrdersTableApp::class)]` (`Laravel\Mcp\Server\Attributes\RendersApp`), which adds `_meta.ui.resourceUri` to the tool listing. The server advertises the UI capability once an `AppResource` is registered.
+  - The view uses the `<x-mcp::app>` Blade component, which inlines the package's JS SDK (`createMcpApp`, `app.callTool(...)`).
+  - Vue: built with Vite into one JS bundle and inlined into the view's `head` slot. **Assumption:** this works inside `<x-mcp::app>`; the package expects no npm or Vite, so Vue is our own addition.
+  - **Assumption:** the app gets the orders from the result of the `list-orders` call that opened it; if the SDK only allows `app.callTool`, the app calls `list-orders` again with the same arguments (still read-only, no customer data).
+
+## 8. Acceptance criteria
+
+1. `php artisan migrate:fresh --seed` runs without errors and creates at least 300 orders covering all 7 statuses, and at least 10 products without images.
+2. `count-orders-by-status` returns all 7 statuses; the sum of counts equals the number of orders created in the test.
+3. With time frozen, `count-orders-by-status` with `date_from`/`date_to` counts only orders created in that range (inclusive).
+4. `list-orders` with `status=["paid","processing"]` returns only orders with those statuses, newest first.
+5. Each `list-orders` row has exactly the fields `number`, `status`, `created_at`, `total`, `currency`; `total` is an integer in minor units equal to the stored value.
+6. `list-orders` returns 20 rows by default and never more than `limit`.
+7. `list-orders` and `list-products-without-images` include "Showing {returned} of {total}"; with 25 matching orders and `limit=10`, the response says "Showing 10 of 25".
+8. `list-orders` with `limit=101`, `status=["unknown"]`, `date_from="16-12-2026"` or `date_from` after `date_to` returns a validation error message, not an exception.
+9. `list-orders` with filters that match nothing returns a "No orders found" text that names the filters.
+10. `list-products-without-images` returns only products with no images; a product that gets one image disappears from the result.
+11. No tool response contains customer data: a test creates customers with known name, email, phone and address, calls every tool (and the prompt), and none of these values appear in any response.
+12. No tool changes the database: row counts of all tables are the same before and after calling every tool.
+13. HTTP: `POST /mcp/shop` without a token returns 401; with a wrong token returns 401; with a token from `shop:token` `tools/list` returns the 3 tools.
+14. stdio: `php artisan mcp:start shop` answers `tools/list` with the 3 tools without any token (smoke test or documented manual check).
+15. Every tool has Pest tests; tests use only factories and frozen time, never the demo seeder (except criterion 1). CI is green on PHP 8.3 and 8.4 for the main branch.
+16. Prompt `daily-shop-report` is listed by `prompts/list` and its text names all three tools.
+17. Stage 3: `tools/list` shows `_meta.ui.resourceUri` on `list-orders` pointing to the `ui://` resource; in a client with MCP Apps support the Vue table shows the same rows as the text result; in a client without support the text result still works.
+18. Stage 4: README has setup in 5 commands or fewer; config for Claude Desktop (stdio), Claude Code (HTTP + token) and MCP Inspector (HTTP + token); a GIF; the tool list; a "Limitations / next steps" section; and only numbers that do not depend on the current date.
+
+## 9. Risks
+
+- **MCP Apps + Vue (medium).** `laravel/mcp` supports MCP Apps (`AppResource`, `#[RendersApp]`), but only Blade with the inlined SDK is shown; Vue via Vite is not covered, and the official docs have no Apps section yet. Fallback: plain JS in the Blade view, or keep the text table only.
+- **MCP Apps API churn (medium).** The classes were renamed during the PR (`UiResource` → `AppResource`) and `ui.domain` handling changed in v0.8.2 and v1.1.2. Pin `laravel/mcp` in `composer.lock`; CI catches breaks.
+- **Client support for MCP Apps (medium).** Clients render MCP Apps differently or not at all. Text output must always stay complete.
+- **Privacy leak by accident (medium).** A later change could eager-load `customer`. Criterion 11 guards it.
+- **Token approach (low).** Sanctum bearer token is fine for a demo but is not the MCP auth spec (OAuth). README says so openly. HTTP routes also validate the `Origin` header since `laravel/mcp` v1.2.0; Inspector setup must allow for it.
+- **Fake data looks fake (low).** Fixed seed and realistic product names make the GIF convincing.
+
+## 10. Build order
+
+Each step ends in a working, committable state.
+
+1. Laravel 13 skeleton, Pest, Pint, SQLite. CI workflow running the empty test suite.
+2. Enum, migrations, models, factories, seeders with fixed seed. Test for criterion 1.
+3. `ShopServer` + `count-orders-by-status` on local transport, with tests (2, 3, 12).
+4. `list-orders` with fields, totals, filters and validation, with tests (4–9).
+5. `list-products-without-images`, with tests (7, 10).
+6. Privacy test across all tools (11).
+7. HTTP route + Sanctum + `shop:token`, stdio smoke check, with tests (13, 14).
+8. Prompt `daily-shop-report`, with test (16).
+9. First README draft with GIF (before stage 3, so the project is showable even if stage 3 slips).
+10. Spike: `make:mcp-app-resource` with a plain Blade table, then try inlining a Vue bundle (half a day max). Decide Vue / plain JS fallback.
+11. Vue table via MCP Apps, with a test for the tool's `_meta.ui.resourceUri` (17).
+12. Final README in English: architecture, limitations, next steps (18).

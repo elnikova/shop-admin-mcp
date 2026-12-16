@@ -4,6 +4,7 @@ namespace App\Mcp\Tools;
 
 use App\Enums\OrderStatus;
 use App\Mcp\Tools\Concerns\ValidatesDateRange;
+use App\Mcp\Tools\Concerns\ValidatesLimit;
 use App\Models\Order;
 use App\Queries\ListOrdersQuery;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
@@ -25,10 +26,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 class ListOrdersTool extends Tool
 {
     use ValidatesDateRange;
-
-    public const DEFAULT_LIMIT = 20;
-
-    public const MAX_LIMIT = 100;
+    use ValidatesLimit;
 
     public function __construct(private readonly ListOrdersQuery $query)
     {
@@ -46,13 +44,11 @@ class ListOrdersTool extends Tool
 
         $statusMessage = 'status must be a list of order statuses, for example ["paid", "processing"].';
         $unknownStatusMessage = 'Unknown status ":input". Allowed statuses: '.implode(', ', OrderStatus::values()).'.';
-        $limitMessage = 'limit must be a whole number from 1 to '.self::MAX_LIMIT.'.';
 
         $validated = $request->validate([
             'status' => ['bail', 'nullable', 'array', 'list'],
             'status.*' => ['bail', 'string', Rule::in(OrderStatus::values())],
-            // "numeric" first: it rejects booleans, which "integer" alone would accept as 1.
-            'limit' => ['bail', 'nullable', 'numeric', 'integer', 'min:1', 'max:'.self::MAX_LIMIT],
+            ...$this->limitRules(),
             ...$this->dateRangeRules($request),
         ], [
             'status.array' => $statusMessage,
@@ -61,10 +57,7 @@ class ListOrdersTool extends Tool
             // :input would also stay unreplaced for a nested list.
             'status.*.string' => $statusMessage,
             'status.*.in' => $unknownStatusMessage,
-            'limit.numeric' => $limitMessage,
-            'limit.integer' => $limitMessage,
-            'limit.min' => $limitMessage,
-            'limit.max' => $limitMessage,
+            ...$this->limitMessages(),
             ...$this->dateRangeMessages(),
         ]);
 
@@ -73,7 +66,7 @@ class ListOrdersTool extends Tool
             array_values(array_unique($validated['status'] ?? [])),
         );
         [$from, $to] = $this->parseDateRange($validated);
-        $limit = (int) ($validated['limit'] ?? self::DEFAULT_LIMIT);
+        $limit = $this->resolveLimit($validated);
 
         $result = $this->query->get($statuses, $from, $to, $limit);
 
@@ -169,11 +162,7 @@ class ListOrdersTool extends Tool
             'date_to' => $schema->string()
                 ->format('date')
                 ->description('Only orders created on or before this day (Y-m-d, UTC). Omit for no upper bound.'),
-            'limit' => $schema->integer()
-                ->min(1)
-                ->max(self::MAX_LIMIT)
-                ->default(self::DEFAULT_LIMIT)
-                ->description('Maximum number of orders to return. Omit for the default of '.self::DEFAULT_LIMIT.'.'),
+            'limit' => $this->limitSchema($schema, 'orders'),
         ];
     }
 }

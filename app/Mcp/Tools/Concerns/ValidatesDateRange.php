@@ -14,22 +14,7 @@ use ValueError;
  */
 trait ValidatesDateRange
 {
-    /**
-     * Spec rule: null, "" and whitespace-only strings mean the same as a missing parameter.
-     * Clients such as MCP Inspector send "" for a cleared form field.
-     *
-     * @param  list<string>  $fields
-     */
-    private function treatBlankAsMissing(Request $request, array $fields): void
-    {
-        foreach ($fields as $field) {
-            $value = $request->get($field);
-
-            if (is_string($value) && trim($value) === '') {
-                $request->merge([$field => null]);
-            }
-        }
-    }
+    use TreatsBlankAsMissing;
 
     /**
      * Rules for date_from and date_to. Call treatBlankAsMissing() for both fields first.

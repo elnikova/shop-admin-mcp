@@ -130,6 +130,41 @@ it('turns a list-orders result into rows with UTC dates, money and the applied f
     ]);
 })->skip(fn () => skipOrdersTableLogic(), 'Node is not installed (skipped outside CI only).');
 
+it('shows the applied sort in the summary, newest first when sort is missing', function () {
+    $summaries = runOrdersTableLogic(<<<'JS'
+        ['oldest', 'newest', undefined, 'sideways'].map((sort) => viewModel({
+            structuredContent: {
+                filters: sort === undefined ? { limit: 10 } : { limit: 10, sort },
+                orders: [{ number: 'ORD-000001', status: 'paid', created_at: '2026-12-01T10:00:00Z', total_cents: 100, currency: 'EUR' }],
+                returned: 1,
+                total_matching: 77,
+            },
+        }).summary)
+        JS);
+
+    expect($summaries)->toBe([
+        'Showing 1 of 77 orders, oldest first',
+        'Showing 1 of 77 orders, newest first',
+        'Showing 1 of 77 orders, newest first',
+        'Showing 1 of 77 orders, newest first',
+    ]);
+})->skip(fn () => skipOrdersTableLogic(), 'Node is not installed (skipped outside CI only).');
+
+it('shows the same orders and sort as the text result of list-orders with sort=oldest', function () {
+    Order::factory()->status(OrderStatus::Paid)->createdAt('2026-06-14 19:59:12')->create(['total' => 123456, 'currency' => 'EUR']);
+    Order::factory()->status(OrderStatus::Processing)->createdAt('2026-06-01 00:05:00')->create(['total' => 5, 'currency' => 'USD']);
+
+    $response = ShopServer::tool(ListOrdersTool::class, ['status' => ['paid', 'processing'], 'sort' => 'oldest'])->assertOk();
+    $result = (fn (): array => $this->response->toArray())->call($response)['result'];
+
+    $view = runOrdersTableLogic('viewModel('.json_encode($result, JSON_THROW_ON_ERROR).')');
+    $lines = explode("\n", $result['content'][0]['text']);
+
+    expect($lines[0])->toBe('Showing 2 of 2 orders, oldest first (status=paid,processing):')
+        ->and($view['summary'])->toBe('Showing 2 of 2 orders, oldest first')
+        ->and(array_column($view['rows'], 1))->toBe(['processing', 'paid']);
+})->skip(fn () => skipOrdersTableLogic(), 'Node is not installed (skipped outside CI only).');
+
 it('shows dates in UTC whatever offset the timestamp has', function () {
     expect(runOrdersTableLogic("formatDate('2026-12-14T21:59:00+02:00')"))->toBe('14 Dec 2026, 19:59');
 })->skip(fn () => skipOrdersTableLogic(), 'Node is not installed (skipped outside CI only).');

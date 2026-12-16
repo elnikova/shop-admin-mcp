@@ -55,7 +55,10 @@ it('documents exactly the arguments of every tool, with its defaults and limits'
             expect($type)->toContain($schema['type'] === 'array' ? 'array' : $schema['type']);
 
             if (array_key_exists('default', $schema)) {
-                expect($default)->toBe(var_export($schema['default'], true), "Default of [{$name}.{$argument}] in README.");
+                // A string default is written without quotes (newest), others as PHP literals (true, 20).
+                $expected = is_string($schema['default']) ? $schema['default'] : var_export($schema['default'], true);
+
+                expect($default)->toBe($expected, "Default of [{$name}.{$argument}] in README.");
             }
 
             if ($argument === 'limit') {

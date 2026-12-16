@@ -114,6 +114,11 @@
             return `Status: ${statuses} · Created (UTC): ${dates} · Limit: ${filters?.limit ?? '-'}`;
         }
 
+        // "oldest first" for sort=oldest; "newest first", the tool's default, for anything else or no sort.
+        function sortLabel(sort) {
+            return sort === 'oldest' ? 'oldest first' : 'newest first';
+        }
+
         // What to show when the client cancels the list-orders call.
         function cancelledView(params) {
             const reason = typeof params?.reason === 'string' && params.reason.trim() !== '' ? ` (${params.reason.trim()})` : '';
@@ -166,7 +171,7 @@
 
             return {
                 kind: 'rows',
-                summary: `Showing ${data.returned} of ${data.total_matching} orders, newest first`,
+                summary: `Showing ${data.returned} of ${data.total_matching} orders, ${sortLabel(data.filters?.sort)}`,
                 filters,
                 rows: data.orders.map((order) => [
                     String(order.number),

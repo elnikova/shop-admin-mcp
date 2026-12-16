@@ -2,6 +2,7 @@
 
 namespace App\Mcp\Tools;
 
+use App\Enums\OrderSort;
 use App\Enums\OrderStatus;
 use App\Mcp\Resources\OrdersTableApp;
 use App\Mcp\Tools\Concerns\ValidatesDateRange;
@@ -23,7 +24,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('list-orders')]
 #[Title('List orders')]
-#[Description('Lists shop orders, newest first: number, status, created_at (ISO 8601, UTC), total_cents (integer, minor units) and currency. Filter by one or more statuses and by creation day (date_from / date_to, inclusive, Y-m-d, UTC). Reports how many orders match in total ("Showing 20 of 134"). Never returns customer data.')]
+#[Description('Lists shop orders by creation time, newest first by default or oldest first with sort=oldest: number, status, created_at (ISO 8601, UTC), total_cents (integer, minor units) and currency. Filter by one or more statuses and by creation day (date_from / date_to, inclusive, Y-m-d, UTC). Reports how many orders match in total ("Showing 20 of 134"). created_at is when the order was created, not when it was paid or changed status. Never returns customer data.')]
 #[IsReadOnly]
 #[RendersApp(resource: OrdersTableApp::class)]
 class ListOrdersTool extends Tool
@@ -38,7 +39,7 @@ class ListOrdersTool extends Tool
 
     public function handle(Request $request): ResponseFactory
     {
-        $this->treatBlankAsMissing($request, ['status', 'date_from', 'date_to', 'limit']);
+        $this->treatBlankAsMissing($request, ['status', 'date_from', 'date_to', 'limit', 'sort']);
 
         // An empty list means "no status filter", the same as a missing parameter.
         if ($request->get('status') === []) {
@@ -47,10 +48,12 @@ class ListOrdersTool extends Tool
 
         $statusMessage = 'status must be a list of order statuses, for example ["paid", "processing"].';
         $unknownStatusMessage = 'Unknown status ":input". Allowed statuses: '.implode(', ', OrderStatus::values()).'.';
+        $allowedSorts = implode(', ', OrderSort::values());
 
         $validated = $request->validate([
             'status' => ['bail', 'nullable', 'array', 'list'],
             'status.*' => ['bail', 'string', Rule::in(OrderStatus::values())],
+            'sort' => ['bail', 'nullable', 'string', Rule::in(OrderSort::values())],
             ...$this->limitRules(),
             ...$this->dateRangeRules($request),
         ], [
@@ -60,6 +63,9 @@ class ListOrdersTool extends Tool
             // :input would also stay unreplaced for a nested list.
             'status.*.string' => $statusMessage,
             'status.*.in' => $unknownStatusMessage,
+            // A number, boolean or list is a wrong shape; :input would not name it well.
+            'sort.string' => "sort must be one of: {$allowedSorts}.",
+            'sort.in' => 'Unknown sort ":input". Allowed values: '.$allowedSorts.'.',
             ...$this->limitMessages(),
             ...$this->dateRangeMessages(),
         ]);
@@ -70,8 +76,9 @@ class ListOrdersTool extends Tool
         );
         [$from, $to] = $this->parseDateRange($validated);
         $limit = $this->resolveLimit($validated);
+        $sort = OrderSort::from($validated['sort'] ?? OrderSort::Newest->value);
 
-        $result = $this->query->get($statuses, $from, $to, $limit);
+        $result = $this->query->get($statuses, $from, $to, $limit, $sort);
 
         $orders = $result['items']->map(fn (Order $order): array => [
             'number' => $order->number,
@@ -87,9 +94,10 @@ class ListOrdersTool extends Tool
             $text = $filters === null ? 'No orders found.' : "No orders found for {$filters}.";
         } else {
             $lines = [sprintf(
-                'Showing %d of %d orders, newest first%s:',
+                'Showing %d of %d orders, %s%s:',
                 count($orders),
                 $result['total'],
+                $sort->label(),
                 $filters === null ? '' : " ({$filters})",
             )];
 
@@ -112,6 +120,7 @@ class ListOrdersTool extends Tool
                     'date_from' => $from?->toDateString(),
                     'date_to' => $to?->toDateString(),
                     'limit' => $limit,
+                    'sort' => $sort->value,
                 ],
                 'orders' => $orders,
                 'returned' => count($orders),
@@ -166,6 +175,10 @@ class ListOrdersTool extends Tool
                 ->format('date')
                 ->description('Only orders created on or before this day (Y-m-d, UTC). Omit for no upper bound.'),
             'limit' => $this->limitSchema($schema, 'orders'),
+            'sort' => $schema->string()
+                ->enum(OrderSort::values())
+                ->default(OrderSort::Newest->value)
+                ->description('Order by creation time: newest (newest first) or oldest (oldest first). Omit for newest first.'),
         ];
     }
 }

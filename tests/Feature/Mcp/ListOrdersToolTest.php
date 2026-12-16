@@ -41,13 +41,16 @@ it('describes itself as read-only list-orders with a simple input schema', funct
     $descriptions = implode(' ', array_column($properties, 'description'));
 
     expect($tool['name'])->toBe('list-orders')
+        ->and($tool['description'])->toContain('created_at is when the order was created, not when it was paid or changed status.')
         ->and($tool['annotations']['readOnlyHint'])->toBeTrue()
-        ->and(array_keys($properties))->toBe(['status', 'date_from', 'date_to', 'limit'])
+        ->and(array_keys($properties))->toBe(['status', 'date_from', 'date_to', 'limit', 'sort'])
         ->and($properties['status']['type'])->toBe('array')
         ->and((array) $properties['status']['items'])->toEqual(['type' => 'string', 'enum' => OrderStatus::values()])
         ->and($properties['date_from']['type'])->toBe('string')
         ->and($properties['date_to']['type'])->toBe('string')
         ->and($properties['limit'])->toMatchArray(['type' => 'integer', 'minimum' => 1, 'maximum' => 100, 'default' => 20])
+        ->and($properties['sort'])->toMatchArray(['type' => 'string', 'enum' => ['newest', 'oldest'], 'default' => 'newest'])
+        ->and($properties['sort']['description'])->toEndWith('Omit for newest first.')
         ->and($properties['status']['description'])->toEndWith('Omit for all statuses.')
         ->and($properties['limit']['description'])->toEndWith('Omit for the default of 20.')
         ->and($descriptions)->not->toContain('null')->not->toContain('empty')
@@ -82,6 +85,76 @@ it('orders created in the same second keep a stable newest-first order', functio
     )->create();
 
     expect(array_column(listOrders()['orders'], 'number'))->toBe(['ORD-000003', 'ORD-000002', 'ORD-000001']);
+});
+
+it('sorts oldest first with sort=oldest, keeping filters, limit and total_matching', function () {
+    Order::factory()->status(OrderStatus::Paid)->createdAt('2026-06-01 10:00:00')->create(['number' => 'ORD-000001']);
+    Order::factory()->status(OrderStatus::Processing)->createdAt('2026-06-10 10:00:00')->create(['number' => 'ORD-000002']);
+    Order::factory()->status(OrderStatus::Paid)->createdAt('2026-06-05 10:00:00')->create(['number' => 'ORD-000003']);
+    Order::factory()->status(OrderStatus::Shipped)->createdAt('2026-05-20 10:00:00')->create(['number' => 'ORD-000004']);
+
+    $content = listOrders(['status' => ['paid', 'processing'], 'sort' => 'oldest', 'limit' => 2]);
+
+    expect(array_column($content['orders'], 'number'))->toBe(['ORD-000001', 'ORD-000003'])
+        ->and($content)->toMatchArray(['returned' => 2, 'total_matching' => 3])
+        ->and($content['filters'])->toMatchArray(['status' => ['paid', 'processing'], 'limit' => 2, 'sort' => 'oldest']);
+
+    ShopServer::tool(ListOrdersTool::class, ['status' => ['paid', 'processing'], 'sort' => 'oldest', 'limit' => 2])
+        ->assertSee([
+            'Showing 2 of 3 orders, oldest first (status=paid,processing):',
+            'ORD-000001 | paid | 2026-06-01T10:00:00Z',
+        ])
+        ->assertDontSee(['ORD-000002', 'ORD-000004', 'newest first']);
+});
+
+it('says "oldest first" with a date filter too', function () {
+    Order::factory()->createdAt('2026-06-09 10:00:00')->create(['number' => 'ORD-000001']);
+    Order::factory()->createdAt('2026-06-11 10:00:00')->create(['number' => 'ORD-000002']);
+    Order::factory()->createdAt('2026-06-12 10:00:00')->create(['number' => 'ORD-000003']);
+
+    expect(array_column(listOrders(['sort' => 'oldest', 'date_from' => '2026-06-10'])['orders'], 'number'))
+        ->toBe(['ORD-000002', 'ORD-000003']);
+
+    ShopServer::tool(ListOrdersTool::class, ['sort' => 'oldest', 'date_from' => '2026-06-10'])
+        ->assertSee('Showing 2 of 2 orders, oldest first (from 2026-06-10):');
+});
+
+it('orders created in the same second keep a stable oldest-first order by id', function () {
+    Order::factory()->count(3)->createdAt('2026-06-10 10:00:00')->sequence(
+        ['number' => 'ORD-000001'], ['number' => 'ORD-000002'], ['number' => 'ORD-000003'],
+    )->create();
+
+    expect(array_column(listOrders(['sort' => 'oldest'])['orders'], 'number'))->toBe(['ORD-000001', 'ORD-000002', 'ORD-000003']);
+});
+
+it('treats sort=newest exactly like no sort', function () {
+    Order::factory()->createdAt('2026-06-01 10:00:00')->create(['number' => 'ORD-000001']);
+    Order::factory()->createdAt('2026-06-10 10:00:00')->create(['number' => 'ORD-000002']);
+
+    expect(listOrders(['sort' => 'newest']))->toBe(listOrders())
+        ->and(listOrders()['filters']['sort'])->toBe('newest')
+        ->and(array_column(listOrders()['orders'], 'number'))->toBe(['ORD-000002', 'ORD-000001']);
+});
+
+it('keeps the text result without sort exactly as before', function () {
+    Order::factory()->status(OrderStatus::Paid)->createdAt('2026-06-10 10:00:00')
+        ->create(['number' => 'ORD-000002', 'total' => 125000, 'currency' => 'EUR']);
+    Order::factory()->status(OrderStatus::Shipped)->createdAt('2026-06-01 10:00:00')
+        ->create(['number' => 'ORD-000001', 'total' => 990, 'currency' => 'USD']);
+
+    $expected = implode("\n", [
+        'Showing 2 of 2 orders, newest first:',
+        'ORD-000002 | paid | 2026-06-10T10:00:00Z | 1250.00 EUR',
+        'ORD-000001 | shipped | 2026-06-01T10:00:00Z | 9.90 USD',
+    ]);
+
+    foreach ([[], ['sort' => null], ['sort' => ''], ['sort' => '  '], ['sort' => 'newest']] as $arguments) {
+
+        $response = ShopServer::tool(ListOrdersTool::class, $arguments)->assertOk();
+        $text = implode("\n", (fn (): array => $this->content())->call($response));
+
+        expect($text)->toBe($expected, 'Text for arguments '.json_encode($arguments));
+    }
 });
 
 it('returns exactly number, status, created_at, total_cents and currency per order', function () {
@@ -151,9 +224,9 @@ it('lists only orders created inside the date range, both days inclusive', funct
 it('treats null, empty and blank values as missing parameters', function (?string $missing) {
     Order::factory()->count(22)->create();
 
-    expect(listOrders(['status' => $missing, 'date_from' => $missing, 'date_to' => $missing, 'limit' => $missing]))
+    expect(listOrders(['status' => $missing, 'date_from' => $missing, 'date_to' => $missing, 'limit' => $missing, 'sort' => $missing]))
         ->toMatchArray([
-            'filters' => ['status' => null, 'date_from' => null, 'date_to' => null, 'limit' => 20],
+            'filters' => ['status' => null, 'date_from' => null, 'date_to' => null, 'limit' => 20, 'sort' => 'newest'],
             'returned' => 20,
             'total_matching' => 22,
         ]);
@@ -211,6 +284,12 @@ it('returns a validation error for wrong input', function (array $arguments, str
     'date_from d-m-Y' => [['date_from' => '16-12-2026'], 'date_from must be a date in Y-m-d format'],
     'date_to with time' => [['date_to' => '2026-06-10 10:00'], 'date_to must be a date in Y-m-d format'],
     'date_from after date_to' => [['date_from' => '2026-06-14', 'date_to' => '2026-06-10'], 'date_to must be the same day as date_from or later.'],
+    'unknown sort' => [['sort' => 'asc'], 'Unknown sort "asc". Allowed values: newest, oldest.'],
+    'sort in capitals' => [['sort' => 'OLDEST'], 'Unknown sort "OLDEST". Allowed values: newest, oldest.'],
+    'sort with spaces around' => [['sort' => ' oldest '], 'Unknown sort " oldest ". Allowed values: newest, oldest.'],
+    'sort as a number' => [['sort' => 1], 'sort must be one of: newest, oldest.'],
+    'sort as a boolean' => [['sort' => true], 'sort must be one of: newest, oldest.'],
+    'sort as a list' => [['sort' => ['oldest']], 'sort must be one of: newest, oldest.'],
 ]);
 
 it('explains that a list of statuses is expected when status holds a nested list', function () {

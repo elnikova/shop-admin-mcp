@@ -7,7 +7,7 @@ A Laravel MCP server that lets a shop administrator ask an AI client (Claude Cod
 | Name | Kind | Answers | Example question |
 |---|---|---|---|
 | `count-orders-by-status` | tool | How many orders are in each status, plus the total | "How many orders did we get last week, by status?" |
-| `list-orders` | tool | Orders filtered by status and date, newest first, with "Showing N of M" | "Show paid orders from last week that are not shipped yet." |
+| `list-orders` | tool | Orders filtered by status and date, newest or oldest first, with "Showing N of M" | "Show paid orders from last week that are not shipped yet." |
 | `list-products-without-images` | tool | Products with no image, by SKU, with "Showing N of M" | "Which products have no photo?" |
 | `daily-shop-report` | prompt | Tells the client to call all three tools for one day and write a short report | `/mcp__shop__daily-shop-report 2026-12-10` |
 
@@ -133,8 +133,9 @@ Returns every status, including those with 0, and the total.
 | `date_from` | string | none | First creation day, `Y-m-d` |
 | `date_to` | string | none | Last creation day, `Y-m-d`; not before `date_from` |
 | `limit` | integer | 20 | 1 to 100 |
+| `sort` | string | newest | `newest` or `oldest`, by creation time; orders created in the same second keep a stable order |
 
-Each row has `number`, `status`, `created_at` (ISO 8601, UTC), `total_cents` (integer, minor units) and `currency`. The structured content also has `filters`, `returned` and `total_matching`.
+Each row has `number`, `status`, `created_at` (ISO 8601, UTC), `total_cents` (integer, minor units) and `currency`. `created_at` is when the order was created, not when it was paid or changed status. The structured content also has `filters` (including the applied `sort`), `returned` and `total_matching`. The text starts with the applied sort, for example "Showing 10 of 77 orders, oldest first"; the orders table shows the same line.
 
 ### `list-products-without-images`
 
@@ -151,18 +152,18 @@ Each row has `sku` and `name`, sorted by SKU. The structured content also has `f
 |---|---|---|---|
 | `date` | no | yesterday (UTC) | Day of the report, `Y-m-d`; not later than today |
 
-The prompt reads no data itself. It tells the client to call `count-orders-by-status` for that day, `list-orders` for paid and processing orders (not shipped yet, from any date) and `list-products-without-images`, then to write a short report from the numbers the tools return. It forbids estimating revenue. When `date` is today, the report starts with a note that the day is not over yet.
+The prompt reads no data itself. It tells the client to call `count-orders-by-status` for that day, `list-orders` for paid and processing orders (not shipped yet, from any date) with `sort=oldest` and `limit=10`, and `list-products-without-images`, then to write a short report from the numbers the tools return. The report gives the number of orders waiting for shipment and the oldest of them by creation date (the data has no payment date). It lists up to 10 of them, oldest first, unless the client has certainly shown the orders table for that call already; then it does not repeat the rows. If no orders are waiting, the report says so, names no oldest order and does not suggest checking shipments. It forbids estimating revenue. When `date` is today, the report starts with a note that the day is not over yet.
 
-Example report, written by the client from the tool results on demo data seeded on 2026-12-16 (your order numbers and daily counts will differ):
+Sample output, written by the client from the tool results on demo data seeded on 2026-12-16. Order dates depend on the day the seeder was run, so your order dates and daily counts will differ:
 
 ```text
 Daily shop report for 2026-12-10 (UTC)
 
-Orders on 2026-12-10: 2 in total. shipped: 1, refunded: 1.
-Waiting for shipment as of now: 77 orders. Only the 10 newest are listed; older ones are not shown.
-  ORD-429974 | paid | 2026-12-15 | 404.20 USD
-  ORD-493689 | paid | 2026-12-14 | 1606.00 USD
-  ORD-486948 | paid | 2026-12-08 | 103.44 USD
+Orders on 2026-12-10: 3 in total. shipped: 1, refunded: 2.
+Waiting for shipment as of now: 77 orders. The oldest was created on 2026-09-18 (ORD-212119). Only the 10 oldest are listed; newer ones are not shown.
+  ORD-212119 | processing | 2026-09-18 | 954.05 USD
+  ORD-927670 | paid | 2026-09-19 | 703.60 EUR
+  ORD-491628 | processing | 2026-09-19 | 1945.97 USD
   ...
 Products without images as of now: 12, for example SKU-12615 Leather Water Bottle, SKU-13617 Wireless Water Bottle.
 Attention: 77 orders (paid or processing) are waiting for shipment.
@@ -217,7 +218,6 @@ Tests use factories and frozen time, never the demo seeder (except the seeder's 
 - To connect from claude.ai, the server needs a public HTTPS address; `localhost` does not work there.
 - The rate limit is per IP. Behind a proxy, configure trusted proxies, or all clients share one limit.
 - No revenue totals: no tool sums money, and orders come in different currencies.
-- `list-orders` sorts newest first only.
 - Clients that support MCP Apps also show `list-orders` as a read-only orders table; other clients get the full text result. The table has no sorting, paging or editing.
 
 ## License

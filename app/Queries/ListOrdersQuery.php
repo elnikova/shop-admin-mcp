@@ -2,6 +2,7 @@
 
 namespace App\Queries;
 
+use App\Enums\OrderSort;
 use App\Enums\OrderStatus;
 use App\Models\Order;
 use Carbon\CarbonImmutable;
@@ -15,15 +16,17 @@ class ListOrdersQuery
     private const COLUMNS = ['number', 'status', 'created_at', 'total', 'currency'];
 
     /**
-     * Orders matching the filters, newest first, at most $limit of them,
+     * Orders matching the filters, sorted by creation time ($sort), at most $limit of them,
      * plus the count of all matching orders before the limit.
      * Both dates are inclusive calendar days in UTC.
      *
      * @param  list<OrderStatus>  $statuses  empty = every status
      * @return array{items: Collection<int, Order>, total: int}
      */
-    public function get(array $statuses, ?CarbonImmutable $from, ?CarbonImmutable $to, int $limit): array
+    public function get(array $statuses, ?CarbonImmutable $from, ?CarbonImmutable $to, int $limit, OrderSort $sort): array
     {
+        $direction = $sort === OrderSort::Oldest ? 'asc' : 'desc';
+
         $query = Order::query()
             ->when($statuses !== [], fn ($query) => $query->whereIn('status', array_map(fn (OrderStatus $status) => $status->value, $statuses)))
             ->when($from, fn ($query) => $query->where('created_at', '>=', $from->startOfDay()))
@@ -33,8 +36,9 @@ class ListOrdersQuery
 
         $items = $query
             ->select(self::COLUMNS)
-            ->orderByDesc('created_at')
-            ->orderByDesc('id') // stable order for orders created in the same second
+            ->orderBy('created_at', $direction)
+            // Stable order for orders created in the same second: id in the same direction as the time.
+            ->orderBy('id', $direction)
             ->limit($limit)
             ->get();
 

@@ -18,7 +18,7 @@ beforeEach(function () {
  */
 const REPORT_TOOL_CALLS = [
     'count-orders-by-status' => ['date_from', 'date_to'],
-    'list-orders' => ['status', 'limit'],
+    'list-orders' => ['status', 'sort', 'limit'],
     'list-products-without-images' => ['limit'],
 ];
 
@@ -44,7 +44,7 @@ it('reports on yesterday (UTC) when date is omitted and names all three tools', 
         ->assertSee([
             'Write a short daily shop report for 2026-06-14 (UTC)',
             'count-orders-by-status with date_from="2026-06-14" and date_to="2026-06-14"',
-            'list-orders with status=["paid","processing"] and limit=10, without dates',
+            'list-orders with status=["paid","processing"], sort="oldest" and limit=10, without dates',
             'list-products-without-images with limit=10',
             'Orders on 2026-06-14',
         ])
@@ -86,13 +86,22 @@ it('keeps the approved report rules in the text', function () {
     ShopServer::prompt(DailyShopReportPrompt::class)
         ->assertOk()
         ->assertSee([
-            '- Waiting for shipment as of now: the count (total_matching)',
+            '- Waiting for shipment as of now: if total_matching is 0,',
+            'Otherwise give the count (total_matching)',
             '- Products without images as of now: the count (total_matching)',
-            'If total_matching is greater than 10, say that only the 10 newest are listed and older ones are not shown.',
+            'list-orders with status=["paid","processing"], sort="oldest" and limit=10, without dates',
+            'the oldest of these orders by creation date (its number and created_at)',
+            'if total_matching is greater than 10, add that only the 10 oldest are listed and newer ones are not shown.',
+            'Skip this list, and that note with it, only if you know for certain that the orders table of this list-orders call is already shown to the user; if you are not sure, list the orders.',
+            'if total_matching is 0, write "No orders are waiting for shipment." and nothing else here: name no oldest order and list nothing.',
+            'If no orders are waiting for shipment, do not suggest checking shipments.',
+            'created_at is the date an order was created, not the date it was paid',
+            'do not say how long an order has been waiting',
             'many cancelled orders among those created that day',
             'Do not estimate or add up revenue',
             'The tools return no customer data; do not ask for it.',
-        ]);
+        ])
+        ->assertDontSee('newest');
 });
 
 it('rejects a wrongly formatted date with a clear message', function (mixed $date) {

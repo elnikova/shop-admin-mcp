@@ -7,6 +7,35 @@
 <a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
 </p>
 
+## Shop Admin MCP over HTTP (Claude Code, MCP Inspector)
+
+The HTTP endpoint `/mcp/shop` needs a bearer token. The local stdio server (`php artisan mcp:start shop`) needs none.
+
+1. Create the token table (once), then start the app in one terminal:
+
+   ```bash
+   php artisan migrate
+   php artisan serve
+   ```
+
+   In a second terminal, issue a token:
+
+   ```bash
+   php artisan shop:token
+   ```
+
+   `shop:token` creates the admin user `admin@shop.test` if it is missing and prints a new token once. Copy it now: only its hash is stored. The token does not expire; running `shop:token` again revokes it and issues a new one.
+
+2. Connect a client with the header `Authorization: Bearer <token>`:
+
+   ```bash
+   claude mcp add --transport http shop http://127.0.0.1:8000/mcp/shop --header "Authorization: Bearer <token>"
+   ```
+
+   For MCP Inspector, run `php artisan mcp:inspector mcp/shop` and add the same `Authorization` header in the Inspector UI.
+
+A missing or wrong token gets `401` in JSON. The endpoint allows 60 requests per minute per IP, then answers `429`. This is demo-level auth (a Sanctum personal access token), not MCP OAuth.
+
 ## About Laravel
 
 Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:

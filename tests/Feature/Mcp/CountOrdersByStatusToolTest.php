@@ -151,6 +151,22 @@ it('returns a validation error when date_from is after date_to', function () {
         ->assertHasErrors(['date_to must be the same day as date_from or later.']);
 });
 
+it('returns only the format error, not the date order error, when date_from has a wrong format', function () {
+    // "16-12-2026" is readable by strtotime as a later day than date_to, so the order rule must not run.
+    ShopServer::tool(CountOrdersByStatusTool::class, ['date_from' => '16-12-2026', 'date_to' => '2026-06-10'])
+        ->assertHasErrors(['date_from must be a date in Y-m-d format'])
+        ->assertDontSee('same day as date_from or later');
+});
+
+it('returns the format error, not an exception, for a date with a null byte', function (array $arguments, string $message) {
+    ShopServer::tool(CountOrdersByStatusTool::class, $arguments)
+        ->assertHasErrors([$message])
+        ->assertDontSee('same day as date_from or later');
+})->with([
+    'date_from' => [['date_from' => "2026-06-10\0", 'date_to' => '2026-06-14'], 'date_from must be a date in Y-m-d format'],
+    'date_to' => [['date_from' => '2026-06-10', 'date_to' => "2026-06-14\0"], 'date_to must be a date in Y-m-d format'],
+]);
+
 it('does not change the database', function () {
     Order::factory()->count(5)->create();
     Product::factory()->withImages(2)->create();
